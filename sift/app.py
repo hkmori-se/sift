@@ -78,10 +78,20 @@ class App:
             sid = who.stdout.strip().split(",")[-1].strip('" \r\n')
             if not sid.startswith("S-1-"):
                 return False
-            res = subprocess.run([str(system / "icacls.exe"), str(self.data_dir), "/inheritance:r",
-                                  "/grant:r", f"*{sid}:(OI)(CI)F", "/T", "/C", "/Q"],
-                                 capture_output=True, timeout=60, creationflags=flags)
-            return res.returncode == 0
+            icacls = str(system / "icacls.exe")
+            # 1. the folder: only you, and everything inside inherits that
+            res = subprocess.run([icacls, str(self.data_dir), "/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)F",
+                                  "/Q"], capture_output=True, timeout=60, creationflags=flags)
+            if res.returncode != 0:
+                return False
+            # 2. files already inside: back to inherited rights (never strip them — a file
+            #    with an empty access list could not be read even by you)
+            ok = True
+            for f in self.data_dir.iterdir():
+                r = subprocess.run([icacls, str(f), "/reset", "/C", "/Q"] + (["/T"] if f.is_dir() else []),
+                                   capture_output=True, timeout=60, creationflags=flags)
+                ok = ok and r.returncode == 0
+            return ok
         except (OSError, subprocess.SubprocessError):
             return False
 

@@ -167,3 +167,20 @@ def test_ai_key_needs_https_for_remote_hosts():
         llm._post("http://api.example.com/v1/chat", {"Authorization": "Bearer sk-1"}, {})
     assert llm._local_host("127.0.0.1") and llm._local_host("192.168.1.5") and llm._local_host("box.local")
     assert not llm._local_host("api.example.com")
+
+
+def test_windows_data_folder_stays_readable(tmp_path):
+    """On Windows the data folder is closed to other users, but its files must stay readable
+    and writable for you (a stripped access list would lock you out of your own sign-in)."""
+    import os as _os
+    import pytest as _p
+    if _os.name != "nt":
+        _p.skip("Windows only")
+    from sift.app import App
+    from sift.demo import DemoTelegram
+    (tmp_path / "telegram.session").write_text("x")
+    app = App(tmp_path, tg=DemoTelegram())
+    assert app.windows_private is True
+    for f in ("telegram.session", "panel.key", "settings.json"):
+        p = tmp_path / f
+        p.write_text(p.read_text() + "")
