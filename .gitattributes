@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+
+# translations are text, not code: keep them out of GitHub's language bar
+sift/web/static/i18n/*.js linguist-detectable=false

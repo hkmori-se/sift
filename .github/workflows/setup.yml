@@ -1,0 +1,31 @@
+# Runs once after the project is first pushed to GitHub: writes this repository into
+# UPDATE_REPO (so every copy of Sift downloaded from here finds its updates by itself)
+# and into the install links in the READMEs. After that it finds nothing to do.
+name: setup
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  point-at-this-repository:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fill in the repository
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          if ! grep -q '^UPDATE_REPO = ""' sift/__init__.py; then
+            echo "UPDATE_REPO is already set — nothing to do."
+            exit 0
+          fi
+          case "$REPO" in */*) ;; *) echo "Unexpected repository name"; exit 1 ;; esac
+          sed -i "s|^UPDATE_REPO = \"\"|UPDATE_REPO = \"$REPO\"|" sift/__init__.py
+          sed -i "s|github.com/<your-account>/sift|github.com/$REPO|g" README.md
+          sed -i "s|github.com/<ваш-аккаунт>/sift|github.com/$REPO|g" README.ru.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Point in-app updates at $REPO"
+          git push

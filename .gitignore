@@ -1,0 +1,16 @@
+# личные данные: сессия Telegram, ключи, база — никогда не коммитить
+data/
+data-demo/
+.update-backup/
+*.session
+*.session-journal
+settings.json
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.DS_Store

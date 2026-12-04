@@ -1,0 +1,28 @@
+# Publish a release that users get through "Update available" in the panel:
+#   1. change __version__ in sift/__init__.py (and version in pyproject.toml)
+#   2. git commit, then: git tag v1.1.0 && git push && git push --tags
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tag must match __version__
+        run: |
+          V=$(python -c "import sift; print(sift.__version__)")
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME but __version__ is $V"; exit 1; }
+      - run: pip install -r requirements-dev.txt && python -m pytest -q
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --title "Sift $GITHUB_REF_NAME"
