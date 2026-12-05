@@ -16,11 +16,14 @@ def ui_strings() -> set[str]:
                        (ROOT / "telegram.py", r"TelegramError\(\s*" + STR),
                        (ROOT / "telegram.py", r"error=" + STR),
                        (ROOT / "llm.py", r'LLMError\(\s*' + STR),
+                       (ROOT / "speech.py", r'SpeechError\(\s*' + STR),
+                       (ROOT / "engine.py", r'stats\["error"\] = ' + STR),
                        (ROOT / "updater.py", r'UpdateError\(\s*' + STR),
                        (ROOT / "updater.py", r'return "off",\s*' + STR),
                        (ROOT / "updater.py", r'error=' + STR)):
         keys |= {json.loads(f'"{m}"') for m in re.findall(pattern, f.read_text("utf-8"))}
-    keys |= {json.loads(f'"{m}"') for m in re.findall(r'"label":\s*' + STR, (ROOT / "settings.py").read_text("utf-8"))}
+    for f in ("settings.py", "topics.py"):
+        keys |= {json.loads(f'"{m}"') for m in re.findall(r'"label":\s*' + STR, (ROOT / f).read_text("utf-8"))}
     return {k for k in keys if "{e}" != k and not k.startswith("{")} - {"Anthropic Claude", "OpenAI"}
 
 

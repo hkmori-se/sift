@@ -4,7 +4,10 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import llm
+import json
+import re
+
+from . import llm, speech, topics
 from .db import DB
 from .ranking import score_messages
 from .render import empty_text, meta_for, render, simple_digest, split_message
@@ -12,6 +15,10 @@ from .schedule import due_slots, interval_of, zone
 from .settings import Settings
 
 log = logging.getLogger("sift.engine")
+
+
+def _one_line(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
 
 
 class Engine:
@@ -99,11 +106,16 @@ class Engine:
             peers = [s["peer_id"] for s in d["sources"] if s.get("kind") == "channel"]
         weights = {s["peer_id"]: float(s.get("weight", 1)) for s in d["sources"]}
         msgs = self.db.messages_for(peers, since)
+        opts = self.db.chat_options(peers)
+        voice = await self.transcribe(msgs, opts)
+        msgs = [m for m in msgs if (m.get("text") or "").strip()]   # voice messages without text yet
+        msgs, filtered = await self.apply_filters(msgs, opts)
         tz = zone(d.get("timezone") or self.tz_name())
         meta = meta_for(msgs, datetime.now(tz), seconds, self.lang)
         scored = score_messages(msgs, d, weights)
         llm_cfg = self.settings["llm"]
-        result = {"meta": meta, "used_llm": False, "llm_error": None, "empty": not scored}
+        result = {"meta": meta, "used_llm": False, "llm_error": None, "empty": not scored,
+                  "voice": voice, "filtered": filtered}
         if not scored:
             result["html"] = empty_text(d, meta)
             result["parts"] = [result["html"]]
@@ -128,6 +140,115 @@ class Engine:
             result["html"] = render(simple_digest(candidates, d, self.lang), candidates, d, meta)
         result["parts"] = split_message(result["html"])
         return result
+
+    # ------------------------------------------------------------- voice messages and video notes
+    def _premium(self) -> bool:
+        me = getattr(self.tg, "me", None)
+        return bool(getattr(me, "premium", False) if not isinstance(me, dict) else me.get("premium"))
+
+    async def transcribe(self, msgs: list[dict], opts: dict) -> dict:
+        """Turn the voice messages and video notes that could make it into a digest into text.
+        Only chats where it is on; the most noticed first; each message once (saved)."""
+        cfg = self.settings["speech"]
+        todo = [m for m in msgs if m.get("kind") in ("voice", "round") and not m.get("transcribed")
+                and opts.get(m["peer_id"], {}).get("voice")]
+        stats = {"waiting": len(todo), "done": 0, "skipped_long": 0, "way": "none", "error": None, "error_params": {}}
+        if not todo:
+            return stats
+        way = speech.plan(cfg, self._premium())
+        stats["way"] = way
+        if way == "none":
+            return stats
+        limit = int(cfg.get("max_minutes", 5)) * 60
+        long = [m for m in todo if (m.get("duration") or 0) > limit]
+        stats["skipped_long"] = len(long)
+        stats["waiting"] -= len(long)
+        todo = [m for m in todo if m not in long]
+        todo.sort(key=lambda m: (m.get("views") or 0) + 20 * (m.get("reactions") or 0) + 5 * (m.get("replies") or 0),
+                  reverse=True)
+        failures = 0
+        for m in todo[: int(cfg.get("max_per_digest", 20))]:
+            try:
+                if way == "telegram":
+                    from .telegram import NeedPremium
+                    try:
+                        text = await self.tg.transcribe(m["peer_id"], m["msg_id"])
+                    except NeedPremium:
+                        if cfg.get("mode") == "auto" and speech.service_ready(cfg):
+                            way = stats["way"] = "service"   # Premium ended: use the service for the rest
+                        else:
+                            stats["error"] = "Telegram Premium is needed to transcribe voice messages"
+                            break
+                if way == "service":
+                    audio, name = await self.tg.download_audio(m["peer_id"], m["msg_id"])
+                    text = await asyncio.to_thread(speech.transcribe_with_service, cfg, audio, name)
+            except Exception as e:
+                failures += 1
+                stats["error"] = getattr(e, "template", None) or str(e)
+                stats["error_params"] = {k: str(v) for k, v in (getattr(e, "params", None) or {}).items()}
+                log.warning("Transcription failed (%s)", e)
+                if failures >= 3:
+                    break
+                continue
+            text = (text or "").strip() or "…"
+            self.db.set_transcript(m["peer_id"], m["msg_id"], text)
+            m["text"], m["transcribed"] = text, 1
+            stats["done"] += 1
+            stats["waiting"] -= 1
+        return stats
+
+    # ------------------------------------------------------------- topic filters
+    async def apply_filters(self, msgs: list[dict], opts: dict) -> tuple[list[dict], int]:
+        """Each chat's "only these topics" / "everything except these". With an AI: by meaning
+        (answers are saved, so every message is asked about once). Without: by words."""
+        flts = {p: o["filter"] for p, o in opts.items() if o["filter"].get("mode")}
+        if not flts:
+            return msgs, 0
+        keep: dict[tuple[int, int], bool] = {}
+        use_ai = self.settings["llm"].get("provider", "none") != "none"
+        for peer, flt in flts.items():
+            mine = [m for m in msgs if m["peer_id"] == peer]
+            if not mine:
+                continue
+            decided = None
+            if use_ai:
+                try:
+                    decided = await self._classify(mine, flt)
+                except Exception as e:
+                    log.warning("AI topic filter failed (%s) — filtering by words", e)
+            for m in mine:
+                k = (m["peer_id"], m["msg_id"])
+                keep[k] = decided[k] if decided is not None and k in decided else topics.keep_by_words(m["text"], flt)
+        out = [m for m in msgs if keep.get((m["peer_id"], m["msg_id"]), True)]
+        return out, len(msgs) - len(out)
+
+    async def _classify(self, msgs: list[dict], flt: dict) -> dict[tuple[int, int], bool]:
+        fp = topics.fingerprint(flt)
+        keys = [(m["peer_id"], m["msg_id"]) for m in msgs]
+        decided = self.db.topic_cache(fp, keys)
+        todo = [m for m in msgs if (m["peer_id"], m["msg_id"]) not in decided]
+        names = "; ".join(topics.describe(t) for t in flt["topics"])
+        for i in range(0, len(todo), 60):
+            part = todo[i:i + 60]
+            lines = "\n".join(f"[{n}] {_one_line(m['text'])[:400]}" for n, m in enumerate(part, 1))
+            prompt = ("You sort Telegram messages by topic. Topics: " + names + ".\n"
+                      "For every message decide whether it is mainly about at least one of these topics "
+                      "(judge by meaning, in any language: brands, models and slang count). "
+                      'Reply with JSON only: {"match": [numbers of the matching messages]}.\n\n' + lines)
+            raw = await llm.complete(self.settings["llm"], prompt, max_tokens=800)
+            m = re.search(r"\{.*\}", raw, re.S)
+            try:
+                data = json.loads(m.group(0)) if m else {}
+            except ValueError:
+                raise llm.LLMError("The model did not return JSON") from None
+            hits = {n for n in data.get("match", []) if isinstance(n, int)} if isinstance(data, dict) else set()
+            fresh = {}
+            for n, msg in enumerate(part, 1):
+                hit = n in hits
+                fresh[(msg["peer_id"], msg["msg_id"])] = hit if flt["mode"] == "only" else not hit
+            self.db.save_topic_cache(fp, fresh)
+            decided.update(fresh)
+        return decided
 
     async def run_digest(self, digest_id: int, trigger: str = "manual", slot: str | None = None,
                          send: bool = True) -> dict:

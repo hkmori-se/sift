@@ -46,7 +46,7 @@ def test_full_flow(tmp_path):
         assert (await c("GET", "/state", headers={"X-Sift": "0"}))[0] == 403  # защита от CSRF
 
         st, chats = await c("POST", "/chats/refresh")
-        assert len(chats) == 8
+        assert len(chats) == 9
         st, d = await c("POST", "/digests", {"name": "Тест", "times": ["21:00", "bad"],
                                              "sources": [{"peer_id": -1001, "weight": 1},
                                                          {"peer_id": -1004, "weight": 2}]})

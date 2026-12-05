@@ -46,7 +46,10 @@ def render(data: dict, candidates: list[dict], d: dict, meta: dict) -> str:
         if g.get("name"):
             out.append(f"<b>{'🔹 ' if emo else ''}{E(g['name'])}</b>")
         for it in items:
-            line = f"{'•' if emo else '—'} <b>{E(it.get('title', ''))}</b>"
+            ids = [n for n in (it.get("ids") or []) if isinstance(n, int) and 1 <= n <= len(candidates)]
+            voice = bool(ids) and all(candidates[n - 1].get("kind") in ("voice", "round") for n in ids)
+            mark = ("🎤 " if candidates[ids[0] - 1].get("kind") == "voice" else "📹 ") if voice and emo else ""
+            line = f"{'•' if emo else '—'} {mark}<b>{E(it.get('title', ''))}</b>"
             if it.get("summary"):
                 line += f" — {E(it['summary'])}"
             refs = []

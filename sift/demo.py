@@ -14,13 +14,15 @@ CHATS = [
     (-1006, "it_jobs", "channel", 45000),
     (-1007, None, "channel", 1200),
     (-1008, "science_simple", "channel", 230000),
+    (-1009, "wheels_daily", "channel", 57000),
 ]
 
 TITLES = {
     "en": ["Tech Today", "City News", "Markets & Money", "Project North team", "Python developers",
-           "IT Jobs", "Private investors club", "Science made simple"],
+           "IT Jobs", "Private investors club", "Science made simple", "Wheels Daily"],
     "ru": ["Технологии сегодня", "Городские новости", "Рынки и деньги", "Команда проекта «Север»",
-           "Python-разработчики", "Вакансии в IT", "Закрытый клуб инвесторов", "Наука простым языком"],
+           "Python-разработчики", "Вакансии в IT", "Закрытый клуб инвесторов", "Наука простым языком",
+           "Колёса каждый день"],
 }
 
 TEXTS = {
@@ -50,6 +52,12 @@ TEXTS = {
         ["Astronomers found a planet in the habitable zone of the nearest star — about 1.3 Earth masses.",
          "Why do we want to sleep more in winter? Short daylight lowers serotonin — explained simply.",
          "Scientists grew heart tissue in the lab that has been beating on its own for 100 days."],
+        ["The new Toyota Camry hybrid gets 20% more range and a redesigned interior — prices from €39,900.",
+         "Ducati unveiled the Panigale V4 R: 218 hp and a new electronic suspension.",
+         "Test drive: the Kia EV6 crossover charged from 10 to 80% in 18 minutes on a fast charger.",
+         "Harley-Davidson recalls 12,000 bikes over a brake hose problem.",
+         "Winter tyres: we compared six popular sets on ice — the cheapest stopped 4 metres later.",
+         "Yamaha's new scooter for the city weighs only 98 kg and costs under €3,000."],
     ],
     "ru": [
         ["Вышло крупное обновление мобильной ОС: новые жесты, режим экономии батареи и переработанные уведомления. Обновление приходит волнами в течение недели.",
@@ -77,12 +85,34 @@ TEXTS = {
         ["Астрономы обнаружили у ближайшей звезды планету в зоне обитаемости — масса около 1,3 земной.",
          "Почему зимой хочется спать больше? Короткий световой день снижает выработку серотонина — объясняем простым языком.",
          "Учёные вырастили в лаборатории ткань сердца, которая сокращается самостоятельно уже 100 дней."],
+        ["Новая Toyota Camry гибрид проезжает на 20% больше и получила новый салон — цены от 3,9 млн ₽.",
+         "Ducati показала Panigale V4 R: 218 л. с. и новая электронная подвеска.",
+         "Тест-драйв: кроссовер Kia EV6 зарядился с 10 до 80% за 18 минут на быстрой станции.",
+         "Harley-Davidson отзывает 12 000 мотоциклов из-за тормозного шланга.",
+         "Зимние шины: сравнили шесть популярных комплектов на льду — самые дешёвые тормозили на 4 метра дольше.",
+         "Новый городской скутер Yamaha весит всего 98 кг и стоит меньше 300 тысяч."],
     ],
 }
 
 
 class _Me:
     first_name, last_name, username, phone, id = "Demo", "User", "demo_user", "", 1
+    premium = True
+
+
+# voice messages and video notes in the demo: chat index → [(kind, seconds, transcript by language)]
+VOICES = {
+    3: [("voice", 48, {"en": "Quick update on the release: Igor fixed the login bug, staging is green, and I'll send the demo "
+                             "build to the client tomorrow morning. Please check your parts tonight.",
+                       "ru": "Коротко по релизу: Игорь починил баг со входом, стейджинг зелёный, завтра утром отправлю "
+                             "клиенту демо-сборку. Проверьте, пожалуйста, свои части сегодня вечером."}),
+        ("round", 21, {"en": "Showing the new dashboard — the charts load twice as fast now.",
+                       "ru": "Показываю новый дашборд — графики теперь грузятся вдвое быстрее."})],
+    8: [("voice", 95, {"en": "I drove the new Camry for a week: real fuel use in the city is about five litres, "
+                             "the ride is soft, but the infotainment still lags.",
+                       "ru": "Неделю ездил на новой Camry: реальный расход по городу около пяти литров, подвеска мягкая, "
+                             "но мультимедиа всё ещё подтормаживает."})],
+}
 
 
 class DemoTelegram:
@@ -101,7 +131,7 @@ class DemoTelegram:
     def info(self):
         return {"state": "ready", "error": None, "library": True, "demo": True,
                 "me": {"name": "Demo User", "username": "demo_user", "phone": "", "id": 1,
-                       "avatar": False}}
+                       "avatar": False, "premium": True}}
 
     async def start(self):
         pass
@@ -132,7 +162,22 @@ class DemoTelegram:
                 "forwards": rnd.randint(0, 50), "has_media": 0,
                 "link": f"https://t.me/{user}/{i + 1}" if user else "",
             })
+        for j, (kind, seconds, _) in enumerate(VOICES.get(idx, [])):
+            ts = now - rnd.randint(600, 12 * 3600)
+            if ts < since.timestamp():
+                continue
+            out.append({"peer_id": peer_id, "msg_id": 100 + j, "author": "Igor" if kind == "voice" else "Anna",
+                        "text": "", "ts": ts, "views": int(members * 0.3) if user else 0,
+                        "reactions": 30 + j, "replies": 4, "forwards": 0, "has_media": 1, "kind": kind,
+                        "duration": seconds, "link": f"https://t.me/{user}/{100 + j}" if user else ""})
         return out
+
+    async def transcribe(self, peer_id, msg_id):
+        idx = next(i for i, c in enumerate(CHATS) if c[0] == peer_id)
+        return VOICES[idx][msg_id - 100][2][self.lang]
+
+    async def download_audio(self, peer_id, msg_id):
+        raise RuntimeError("Demo mode: no audio files")
 
     async def send(self, dest, html_text, silent=False, pin=False):
         self.sent.append({"dest": dest, "html": html_text})

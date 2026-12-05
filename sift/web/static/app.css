@@ -463,3 +463,13 @@ dl.facts dd { margin: 0; color: var(--muted); }
 
 /* the page area takes focus for screen readers after navigation; no frame needed around it */
 #view:focus, #view:focus-visible { outline: none; }
+
+/* per-chat filters */
+dialog.modal.wide { max-width: 680px; }
+dialog.modal h3 { margin: 16px 0 8px; font-size: 15px; }
+.pills.topics { display: flex; flex-wrap: wrap; gap: 6px; }
+.pills.topics .pill { padding: 4px 12px; font-size: 14px; }
+.chatopts { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+dialog.modal.wide { max-height: calc(100vh - 32px); overflow: auto; }
+table.t .chatopts { justify-content: flex-start; }
+.callout p:last-child { margin-bottom: 0; }

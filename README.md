@@ -40,6 +40,8 @@ Bots can't get into private channels and need an admin to add them. Sift signs i
 - **Several digests**, each with its own chats, schedule and style — quick news every few hours, a calm weekly review of work chats.
 - **Any rhythm**: every 30 min, 3 h, day, week or two weeks, or exact times like 08:30 and 21:00 on weekdays. Quiet hours, one-off dates, and nothing is lost or repeated between digests.
 - **Smart selection**: popularity relative to each chat (a small chat isn't drowned out by a huge channel), chat priorities, keywords, exclusions, ad and duplicate filtering.
+- **Topic filters per chat**: “only cars” or “everything except ads” — pick from a list of topics or write your own. With AI they work by meaning, without AI by words.
+- **Voice messages and video notes as text**, chat by chat: free with Telegram Premium, otherwise through a speech service such as OpenAI.
 - **Any AI, or none**: Anthropic Claude, OpenAI, OpenRouter, Ollama (free, runs locally) or any OpenAI-compatible API. Without AI you still get the most popular messages.
 - **Your style**: brief or detailed, by topic or by chat, neutral or friendly tone, any output language, your own instructions.
 - **Delivered where you want**: Saved Messages, another chat or channel — or **only in the Sift panel**, so Telegram stays clean.

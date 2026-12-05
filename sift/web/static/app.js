@@ -673,7 +673,8 @@ async function viewEditor(view, id) {
     $$("a", sheet).forEach((a) => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
     const m = r.meta;
     $("#pmeta").innerHTML = esc(t("{n} messages from {s} sources, {period}.", { n: m.total, s: m.sources, period: m.period })) + " " +
-      (r.used_llm ? esc(t("Summarised by AI.")) : r.llm_error ? `<span style="color:var(--rust)">${esc(t("AI did not answer: {e}", { e: r.llm_error }))}</span>` : esc(t("No AI — picked by popularity.")));
+      (r.used_llm ? esc(t("Summarised by AI.")) : r.llm_error ? `<span style="color:var(--rust)">${esc(t("AI did not answer: {e}", { e: r.llm_error }))}</span>` : esc(t("No AI — picked by popularity."))) +
+      (r.filtered ? " " + esc(t("Topic filters left out {n} messages.", { n: r.filtered })) : "") + voiceNote(r.voice);
   };
   $("#prev").onclick = (e) => busy(e.currentTarget, async () => {
     if (ed.dirty()) await save();
@@ -688,6 +689,18 @@ async function viewEditor(view, id) {
     if (r.delivered && r.channel === "panel") { toast(t("The digest is ready — it is in History")); showUnread((S.unread || 0) + 1); }
     else r.delivered ? toast(t("Sent")) : toast(t("Not sent: {e}", { e: r.error }), true);
   });
+}
+
+/* one line under the preview about voice messages */
+function voiceNote(v) {
+  if (!v || !(v.done || v.waiting || v.skipped_long || v.error)) return "";
+  const parts = [];
+  if (v.done) parts.push(t("{n} recordings turned into text.", { n: v.done }));
+  if (v.skipped_long) parts.push(t("{n} long recordings skipped.", { n: v.skipped_long }));
+  if (v.waiting && v.way === "none") parts.push(t("{n} recordings were not transcribed: no Telegram Premium and no speech service (Settings → Voice messages).", { n: v.waiting }));
+  else if (v.waiting) parts.push(t("{n} recordings wait for the next digest.", { n: v.waiting }));
+  const txt = esc(parts.join(" "));
+  return " " + (v.error ? `<span style="color:var(--rust)">${txt} ${esc(t("Transcription error: {e}", { e: t(v.error, v.error_params) }))}</span>` : txt);
 }
 
 /* generic field binding: data-k="key" */
@@ -741,6 +754,88 @@ function bindTagBox(id, arr, onChange, rerender) {
   $$("[data-rm]", box).forEach((b) => b.onclick = () => { arr.splice(+b.dataset.rm, 1); onChange(); rerender(); });
 }
 
+/* ---------- per-chat options: topic filter and voice transcription */
+const aiOn = () => (S.state.settings.llm.provider || "none") !== "none";
+const topicLabel = (id) => { const x = (S.state.topics || []).find((c) => c.id === id); return x ? t(x.label) : id; };
+
+/* short badges for a chat row: "Only: Cars", "🎤" */
+function chatBadges(c) {
+  const f = c.filter || {};
+  const out = [];
+  if (f.mode && (f.topics || []).length) {
+    const names = f.topics.slice(0, 2).map(topicLabel).join(", ") + (f.topics.length > 2 ? " +" + (f.topics.length - 2) : "");
+    out.push(`<span class="badge">${esc(f.mode === "only" ? t("Only: {list}", { list: names }) : t("Without: {list}", { list: names }))}</span>`);
+  }
+  if (c.voice) out.push(`<span class="badge ok" title="${esc(t("Voice messages and video notes are transcribed"))}">🎤 ${esc(t("voice"))}</span>`);
+  return out.join(" ");
+}
+
+/* what transcription will do right now, in plain words */
+function speechNote() {
+  const sp = S.state.speech || {};
+  if (sp.way === "telegram") return { cls: "ok", text: t("Your account has Telegram Premium, so Telegram itself turns voice messages and video notes into text. It is free and unlimited, and the recording does not go to anyone else.") };
+  if (sp.way === "service") return { cls: "ok", text: sp.premium
+    ? t("Recordings are sent to the speech service from Settings, even though you have Premium — you chose this there.")
+    : t("Without Telegram Premium, recordings are sent to the speech service from Settings. It is paid per minute of audio, usually cents per day.") };
+  const mode = S.state.settings.speech?.mode;
+  if (mode === "off") return { cls: "bad", text: t("Transcription is turned off in Settings → Voice messages. Until you turn it on, recordings are skipped.") };
+  return { cls: "bad", text: t("Your account has no Telegram Premium and no speech service is set up. Without Premium Telegram gives only a couple of free transcriptions a week, so recordings will be skipped. Add a speech service in Settings → Voice messages, or get Premium.") };
+}
+
+function chatOptionsDialog(chat, onSaved) {
+  const work = { mode: chat.filter?.mode || "", topics: [...(chat.filter?.topics || [])], voice: !!chat.voice };
+  if (!work.mode) work.mode = "";
+  let dlg = $("#chatDlg");
+  if (!dlg) { dlg = document.createElement("dialog"); dlg.id = "chatDlg"; dlg.className = "modal wide"; document.body.append(dlg); }
+  const catalog = S.state.topics || [];
+  const ids = new Set(catalog.map((c) => c.id));
+  const render = () => {
+    const own = work.topics.filter((x) => !ids.has(x));
+    const ai = aiOn();
+    const sn = speechNote();
+    dlg.innerHTML = `<h2>${esc(chat.title)}</h2>
+      <p class="hint" style="margin-top:-6px">${esc(t("These settings belong to the chat and apply in every digest that uses it."))}</p>
+
+      <h3>${esc(t("Topics"))}</h3>
+      <div class="seg" id="fmode">${[["", t("No filter")], ["only", t("Only these topics")], ["except", t("Everything except")]].map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${work.mode === v}">${esc(l)}</button>`).join("")}</div>
+      <div ${work.mode ? "" : "hidden"}>
+        <p class="hint">${esc(work.mode === "only" ? t("Only messages about the chosen topics get into digests.") : t("Messages about the chosen topics are left out; everything else stays."))}</p>
+        <div class="pills topics" id="tcat">${catalog.map((c) => `<button type="button" class="pill" data-t="${esc(c.id)}" aria-pressed="${work.topics.includes(c.id)}">${esc(t(c.label))}</button>`).join("")}</div>
+        <label class="f" style="margin-top:12px"><span>${esc(t("Your own topics"))}</span>${tagBox("townBox", own, t("e.g. Tesla, electric cars — Enter to add"))}
+          <span class="hint">${esc(ai ? t("Describe a topic in a few words; the AI understands it by meaning.") : t("Without AI each topic is a list of words to look for, separated by commas. Word beginnings work: “electr” finds “electric” and “electricity”."))}</span></label>
+        <div class="callout ${ai ? "ok" : ""}" style="margin:14px 0 0">${ai
+          ? `<b>${esc(t("Filtering by meaning (AI is connected)"))}</b><p>${esc(t("The AI reads each message and decides whether it is about the topic, even if the topic is never named: a post about winter tyres counts as “Cars”, a joke that mentions a car does not. Each message is checked once and the answer is remembered, so this costs little."))}</p>`
+          : `<b>${esc(t("Filtering by words (no AI)"))}</b><p>${esc(t("Without AI Sift only looks for words: “Cars” finds messages with car, sedan, Toyota and similar words in several languages. It cannot judge the meaning: a post that never names the topic is missed, and a passing mention counts as a match. Connect AI in Settings to filter by meaning."))}</p>`}</div>
+      </div>
+
+      <h3 style="margin-top:22px">${esc(t("Voice messages and video notes"))}</h3>
+      <label class="check"><input type="checkbox" id="cvoice" ${work.voice ? "checked" : ""}><span>${esc(t("Turn them into text for digests"))}<small>${esc(chat.voices ? t("{n} recordings collected in this chat", { n: chat.voices }) : t("No recordings collected in this chat yet"))}</small></span></label>
+      <div class="callout ${sn.cls}" style="margin:10px 0 0" ${work.voice ? "" : "hidden"}><p style="margin:0">${esc(sn.text)}</p></div>
+      <p class="hint">${esc(t("Turn this on only where recordings matter, such as a work group: each one is transcribed once, the most popular first. Long recordings and the limit per digest are set in Settings."))}</p>
+
+      <div class="row" style="margin-top:18px"><button class="btn primary" id="coSave">${esc(t("Save"))}</button><button class="btn ghost" id="coCancel">${esc(t("Cancel"))}</button>
+        <span class="spacer"></span><a class="hint" href="#/settings" id="coSet">${esc(t("Settings"))}</a></div>`;
+    $$("#fmode button", dlg).forEach((b) => b.onclick = () => { work.mode = b.dataset.v; render(); });
+    $$("#tcat [data-t]", dlg).forEach((b) => b.onclick = () => {
+      const id = b.dataset.t;
+      work.topics = work.topics.includes(id) ? work.topics.filter((x) => x !== id) : [...work.topics, id];
+      b.setAttribute("aria-pressed", work.topics.includes(id));
+    });
+    if (work.mode) bindTagBox("townBox", own, () => { work.topics = [...work.topics.filter((x) => ids.has(x)), ...own]; }, render);
+    $("#cvoice", dlg).onchange = (e) => { work.voice = e.target.checked; render(); };
+    $("#coCancel", dlg).onclick = () => dlg.close();
+    $("#coSet", dlg).onclick = () => dlg.close();
+    $("#coSave", dlg).onclick = (e) => busy(e.currentTarget, async () => {
+      if (work.mode && !work.topics.length) throw new Error(t("Choose at least one topic or turn the filter off"));
+      const r = await api("PUT", `/chats/${chat.peer_id}/options`, { filter: { mode: work.mode, topics: work.topics }, voice: work.voice });
+      chat.filter = r.filter; chat.voice = r.voice;
+      dlg.close(); toast(t("Saved")); onSaved && onSaved();
+    });
+  };
+  render();
+  dlg.showModal();
+}
+
 /* ---------- tab: Sources */
 function tabSources(el, ed) {
   const w = ed.d;
@@ -777,8 +872,9 @@ function tabSources(el, ed) {
         c.members ? t("{n} members", { n: c.members.toLocaleString(loc().code) }) : ""].filter(Boolean).join(", ");
       return `<div class="chat${on ? " on" : ""}">
         <input type="checkbox" id="${cid}" data-peer="${c.peer_id}" ${on ? "checked" : ""}>
-        <label class="t" for="${cid}">${esc(c.title)}<br><span class="k">${esc(meta)}</span></label>
-        ${on ? `<select data-w="${c.peer_id}" aria-label="${esc(t("Priority"))}">${WEIGHTS().map(([v, l]) => `<option value="${v}" ${+w.sources[c.peer_id] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : "<span></span>"}
+        <label class="t" for="${cid}">${esc(c.title)}<br><span class="k">${esc(meta)}</span>${chatBadges(c) ? `<br><span class="chatopts" style="margin-top:4px">${chatBadges(c)}</span>` : ""}</label>
+        <span class="chatopts"><button type="button" class="btn ghost small" data-opt="${c.peer_id}" title="${esc(t("Topics and voice messages"))}">${esc(t("Filters"))}</button>
+        ${on ? `<select data-w="${c.peer_id}" aria-label="${esc(t("Priority"))}">${WEIGHTS().map(([v, l]) => `<option value="${v}" ${+w.sources[c.peer_id] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}</span>
       </div>`;
     }).join("") : `<div class="empty">${esc(t("Nothing found."))}</div>`}</div>`;
 
@@ -790,6 +886,7 @@ function tabSources(el, ed) {
     ed.markDirty(); ed.renderTab();
   });
   $$("[data-w]", el).forEach((s) => { s.onchange = () => { w.sources[s.dataset.w] = +s.value; ed.markDirty(); }; });
+  $$("[data-opt]", el).forEach((b) => b.onclick = () => chatOptionsDialog(S.chats.find((c) => String(c.peer_id) === b.dataset.opt), () => ed.renderTab()));
   $("#selAll", el).onclick = () => { list.forEach((c) => { if (!(c.peer_id in w.sources)) w.sources[c.peer_id] = 1; }); ed.markDirty(); ed.renderTab(); };
   $("#selNone", el).onclick = () => { list.forEach((c) => delete w.sources[c.peer_id]); ed.markDirty(); ed.renderTab(); };
   $("#refresh", el).onclick = (e) => busy(e.currentTarget, async () => { S.chats = await api("POST", "/chats/refresh"); ed.renderTab(); toast(t("Chat list updated")); });
@@ -1044,16 +1141,19 @@ async function viewChats(view) {
     <p class="lead">${esc(t("All channels and groups of your account. Messages are collected only from those selected in at least one digest."))}</p>
     ${needTelegram()}
     <input type="search" id="q" placeholder="${esc(t("Search"))}" style="max-width:300px;margin-bottom:12px" aria-label="${esc(t("Search"))}">
-    ${chats.length ? `<table class="t"><thead><tr><th>${esc(t("Name"))}</th><th>${esc(t("Type"))}</th><th class="num">${esc(t("Members"))}</th><th class="num">${esc(t("Collected"))}</th><th>${esc(t("Latest"))}</th><th>${esc(t("In digests"))}</th></tr></thead>
+    ${chats.length ? `<table class="t"><thead><tr><th>${esc(t("Name"))}</th><th>${esc(t("Type"))}</th><th class="num">${esc(t("Members"))}</th><th class="num">${esc(t("Collected"))}</th><th>${esc(t("Latest"))}</th><th>${esc(t("In digests"))}</th><th>${esc(t("Filters"))}</th></tr></thead>
     <tbody>${chats.map((c) => `<tr data-name="${esc((c.title + " " + (c.username || "")).toLowerCase())}">
       <td>${esc(c.title)}${c.username ? `<br><span class="hint">@${esc(c.username)}</span>` : ""}</td>
       <td>${esc(c.kind === "channel" ? t("Channel") : t("Group"))}</td>
       <td class="num">${c.members ? c.members.toLocaleString(loc().code) : "—"}</td>
       <td class="num">${c.stored || "—"}</td>
       <td>${c.last_ts ? esc(fmtTs(c.last_ts)) : "—"}</td>
-      <td>${c.digests.length ? c.digests.map((id) => `<a class="badge amber" href="#/digest/${id}">${esc(names[id] || id)}</a>`).join(" ") : `<span class="hint">${esc(t("not selected"))}</span>`}</td></tr>`).join("")}</tbody></table>`
-    : `<div class="list"><div class="empty">${esc(ready ? t("Click “Refresh from Telegram” to load the list.") : t("Sign in to Telegram first."))}</div></div>`}`;
+      <td>${c.digests.length ? c.digests.map((id) => `<a class="badge amber" href="#/digest/${id}">${esc(names[id] || id)}</a>`).join(" ") : `<span class="hint">${esc(t("not selected"))}</span>`}</td>
+      <td><span class="chatopts">${chatBadges(c)}<button type="button" class="btn small" data-opt="${c.peer_id}">${esc(t("Set up"))}</button></span></td></tr>`).join("")}</tbody></table>`
+    : `<div class="list"><div class="empty">${esc(ready ? t("Click “Refresh from Telegram” to load the list.") : t("Sign in to Telegram first."))}</div></div>`}
+    <p class="hint" style="margin-top:12px">${esc(t("“Set up” opens the chat's filters: which topics to keep or leave out, and whether to turn voice messages and video notes into text."))}</p>`;
   $("#q").oninput = (e) => { const q = e.target.value.toLowerCase(); $$("tbody tr", view).forEach((tr) => tr.hidden = !tr.dataset.name.includes(q)); };
+  $$("[data-opt]", view).forEach((b) => b.onclick = () => chatOptionsDialog(chats.find((c) => String(c.peer_id) === b.dataset.opt), () => route(true)));
   $("#refresh").onclick = (e) => busy(e.currentTarget, async () => { await api("POST", "/chats/refresh"); route(true); toast(t("Chat list updated")); });
 }
 
@@ -1170,7 +1270,8 @@ async function viewSettings(view) {
   const st = structuredClone(S.state.settings);
   const P = S.state.providers;
   const L = st.llm;
-  const draft = { llm: { ...L, api_key: "" } };
+  const SP = st.speech;
+  const draft = { llm: { ...L, api_key: "" }, speech: { ...SP, api_key: "" } };
   view.innerHTML = `
     <h1>${esc(t("Settings"))}</h1>
     <p class="lead">${esc(t("General program options. Each digest has its own settings on its page."))}</p>
@@ -1189,6 +1290,21 @@ async function viewSettings(view) {
       <button type="button" class="prov-i" data-info="${k}" aria-label="${esc(t("About {name}", { name: t(p.label) }))}" title="${esc(t("About {name}", { name: t(p.label) }))}">i</button></div>`).join("")}</div>
     <div id="llmBox" class="grid2"></div>
     <div class="row"><button class="btn" id="llmTest">${esc(t("Test connection"))}</button><span class="hint" id="llmRes"></span></div>
+
+    <h2>${esc(t("Voice messages and video notes"))}</h2>
+    <p class="hint" style="margin-top:-4px">${esc(t("Sift can turn recordings into text so they get into digests. It is switched on per chat: Chats → Set up."))}</p>
+    <div id="spNow"></div>
+    <div class="grid2">
+      <label class="f"><span>${esc(t("How to transcribe"))}</span><select id="spMode">${[["auto", t("Automatically (recommended)")], ["telegram", t("Only with Telegram Premium")], ["service", t("Always with a speech service")], ["off", t("Do not transcribe")]].map(([v, l]) => `<option value="${v}" ${SP.mode === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+        <span class="hint" id="spModeHint"></span></label>
+      <div></div>
+    </div>
+    <div id="spBox" class="grid2"></div>
+    <div class="grid2">
+      <label class="f"><span>${esc(t("Skip recordings longer than, min"))}</span><input type="number" min="1" max="30" id="spMax" value="${SP.max_minutes}"></label>
+      <label class="f"><span>${esc(t("At most per digest"))}</span><input type="number" min="0" max="200" id="spPer" value="${SP.max_per_digest}">
+        <span class="hint">${esc(t("The most popular recordings go first. Each one is transcribed only once."))}</span></label>
+    </div>
 
     <h2>${esc(t("Collecting messages"))}</h2>
     <div class="grid2">
@@ -1297,10 +1413,43 @@ async function viewSettings(view) {
     const r = await api("POST", "/llm/test", draft.llm);
     $("#llmRes").textContent = t("Works. The model said: “{a}”", { a: r.answer });
   });
+  function renderSpeech() {
+    const d = draft.speech;
+    const sp = S.state.speech || {};
+    const PP = S.state.speech_providers || {};
+    $("#spNow").innerHTML = `<div class="callout ${sp.premium ? "ok" : ""}" style="margin-bottom:14px"><p style="margin:0">${esc(sp.premium
+      ? t("Your account has Telegram Premium: Telegram transcribes recordings itself, free and without limits. A speech service is not needed.")
+      : t("Your account has no Telegram Premium. Telegram gives free accounts only about two transcriptions a week, so Sift uses a speech service instead, for example OpenAI. It is paid per minute of audio (a few voice messages a day cost cents), and the recordings are sent to that service."))}</p></div>`;
+    $("#spModeHint").textContent = {
+      auto: t("Premium → Telegram; without Premium → the speech service below, if it is set up."),
+      telegram: t("Nothing is sent anywhere else. Without Premium recordings are skipped."),
+      service: t("Always use the service below, even with Premium."),
+      off: t("Recordings are skipped in every chat."),
+    }[d.mode];
+    const need = d.mode === "service" || (d.mode === "auto" && !sp.premium);
+    const p = PP[d.provider] || {};
+    $("#spBox").innerHTML = d.mode === "off" || d.mode === "telegram" ? "" : `
+      <label class="f"><span>${esc(t("Speech service"))}</span><select id="spProv">${Object.entries(PP).map(([k, v]) => `<option value="${k}" ${d.provider === k ? "selected" : ""}>${esc(t(v.label))}</option>`).join("")}</select>
+        <span class="hint">${esc(need ? t("Used for your account right now.") : t("Used only if Premium ends."))}</span></label>
+      <label class="f"><span>${esc(t("API key"))}</span><input type="password" id="spKey" autocomplete="off" placeholder="${esc(SP.api_key_set && SP.provider === d.provider ? t("saved — leave empty to keep") : t("paste the key"))}">
+        <span class="hint">${esc(d.provider === "openai" ? t("An OpenAI key from platform.openai.com. It can be the same key as for summaries.") : t("Not needed if your service runs without a key."))}</span></label>
+      <label class="f"><span>${esc(t("Model"))}</span><input type="text" id="spModel" value="${esc(d.model)}" placeholder="${esc(p.model || "")}"></label>
+      <label class="f"><span>${esc(t("API address"))}</span><input type="text" id="spUrl" value="${esc(d.base_url)}" placeholder="${esc(p.base_url || "https://…/v1")}"><span class="hint">${esc(t("Any service with an OpenAI-compatible /audio/transcriptions address works, including one on your own computer."))}</span></label>`;
+    const pv = $("#spProv"); if (pv) pv.onchange = () => { d.provider = pv.value; d.model = ""; d.base_url = ""; renderSpeech(); };
+    const k = $("#spKey"); if (k) k.oninput = () => d.api_key = k.value.trim();
+    const m = $("#spModel"); if (m) m.oninput = () => d.model = m.value.trim();
+    const u = $("#spUrl"); if (u) u.oninput = () => d.base_url = u.value.trim();
+  }
+  $("#spMode").onchange = (e) => { draft.speech.mode = e.target.value; renderSpeech(); };
+  renderSpeech();
+
   $("#saveS").onclick = (e) => busy(e.currentTarget, async () => {
     const lang = $("#lang").value;
     const patch = {
       llm: { ...draft.llm, clear_api_key: draft.llm.provider !== L.provider && !draft.llm.api_key },
+      speech: { mode: draft.speech.mode, provider: draft.speech.provider, api_key: draft.speech.api_key, model: draft.speech.model,
+        base_url: draft.speech.base_url, max_minutes: +$("#spMax").value, max_per_digest: +$("#spPer").value,
+        clear_api_key: draft.speech.provider !== SP.provider && !draft.speech.api_key },
       collect: { poll_minutes: +$("#poll").value, retention_days: +$("#ret").value, max_per_chat: +$("#maxpc").value, mark_as_read: $("#mread").checked },
       general: { language: lang, timezone: $("#tz").value.trim(), grace_minutes: +$("#grace").value },
       telegram: { commands_enabled: $("#cmdOn").checked, command_chat: $("#cmdChat").value.trim() || "me" },

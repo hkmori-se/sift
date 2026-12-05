@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sift-digest"
-version = "1.1.0"
+version = "1.2.0"
 description = "Сжатые дайджесты ваших Telegram-каналов и чатов, включая закрытые"
 readme = "README.md"
 license = { text = "MIT" }

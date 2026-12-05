@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS one_off(
     digest_id INTEGER NOT NULL, at_ts INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS topic_cache(
+    peer_id INTEGER NOT NULL, msg_id INTEGER NOT NULL, fp TEXT NOT NULL, keep INTEGER NOT NULL,
+    PRIMARY KEY(peer_id, msg_id, fp)
+);
 """
 
 # Все параметры одного дайджеста. Значения по умолчанию — разумная «вечерняя выжимка».
@@ -99,6 +103,17 @@ class DB:
             self.conn.execute("ALTER TABLE history ADD COLUMN channel TEXT DEFAULT 'telegram'")
         if "read" not in cols:
             self.conn.execute("ALTER TABLE history ADD COLUMN read INTEGER DEFAULT 1")
+        # 1.2.0: topic filter and voice transcription per chat; kind of message (text/voice/round)
+        chat_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(chats)")}
+        if "filter" not in chat_cols:
+            self.conn.execute("ALTER TABLE chats ADD COLUMN filter TEXT DEFAULT ''")
+        if "voice" not in chat_cols:
+            self.conn.execute("ALTER TABLE chats ADD COLUMN voice INTEGER DEFAULT 0")
+        msg_cols = {r[1] for r in self.conn.execute("PRAGMA table_info(messages)")}
+        for col, ddl in (("kind", "TEXT DEFAULT 'text'"), ("duration", "INTEGER DEFAULT 0"),
+                         ("transcribed", "INTEGER DEFAULT 0")):
+            if col not in msg_cols:
+                self.conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {ddl}")
         self.conn.commit()
         self.lock = threading.RLock()
 
@@ -147,8 +162,15 @@ class DB:
         used = {}
         for r in self._all("SELECT peer_id, digest_id FROM digest_sources"):
             used.setdefault(r["peer_id"], []).append(r["digest_id"])
+        opts = self.chat_options()
         for r in rows:
             r["digests"] = used.get(r["peer_id"], [])
+            o = opts.get(r["peer_id"], {"filter": {"mode": "", "topics": []}, "voice": False})
+            r["filter"], r["voice"] = o["filter"], o["voice"]
+        voices = {r["peer_id"]: r["n"] for r in self._all(
+            "SELECT peer_id, COUNT(*) AS n FROM messages WHERE kind IN ('voice','round') GROUP BY peer_id")}
+        for r in rows:
+            r["voices"] = voices.get(r["peer_id"], 0)
         return rows
 
     def chat(self, peer_id: int):
@@ -246,14 +268,59 @@ class DB:
         with self.lock:
             self.conn.executemany(
                 """INSERT INTO messages(peer_id,msg_id,author,text,ts,views,reactions,replies,
-                                        forwards,link,has_media)
+                                        forwards,link,has_media,kind,duration)
                    VALUES(:peer_id,:msg_id,:author,:text,:ts,:views,:reactions,:replies,
-                          :forwards,:link,:has_media)
-                   ON CONFLICT(peer_id,msg_id) DO UPDATE SET text=excluded.text,
+                          :forwards,:link,:has_media,:kind,:duration)
+                   ON CONFLICT(peer_id,msg_id) DO UPDATE SET
+                     text=CASE WHEN messages.transcribed=1 THEN messages.text ELSE excluded.text END,
                      views=excluded.views, reactions=excluded.reactions,
                      replies=excluded.replies, forwards=excluded.forwards""",
-                [dict({"has_media": 0, "author": ""}, **m) for m in msgs])
+                [dict({"has_media": 0, "author": "", "kind": "text", "duration": 0}, **m) for m in msgs])
             self.conn.commit()
+
+    # ------------------------------------------------------------- filters and voice per chat
+    def chat_options(self, peer_ids: list[int] | None = None) -> dict[int, dict]:
+        """peer_id → {"filter": {"mode", "topics"}, "voice": bool}."""
+        from .topics import clean_filter
+        rows = self._all("SELECT peer_id, filter, voice FROM chats")
+        out = {}
+        for r in rows:
+            if peer_ids is not None and r["peer_id"] not in peer_ids:
+                continue
+            try:
+                flt = clean_filter(json.loads(r["filter"] or "{}"))
+            except ValueError:
+                flt = clean_filter({})
+            out[r["peer_id"]] = {"filter": flt, "voice": bool(r["voice"])}
+        return out
+
+    def set_chat_options(self, peer_id: int, flt: dict | None = None, voice: bool | None = None) -> bool:
+        if not self._one("SELECT 1 AS x FROM chats WHERE peer_id=?", (peer_id,)):
+            return False
+        if flt is not None:
+            self._exec("UPDATE chats SET filter=? WHERE peer_id=?", (json.dumps(flt, ensure_ascii=False), peer_id))
+        if voice is not None:
+            self._exec("UPDATE chats SET voice=? WHERE peer_id=?", (int(bool(voice)), peer_id))
+        return True
+
+    def topic_cache(self, fp: str, keys: list[tuple[int, int]]) -> dict[tuple[int, int], bool]:
+        out = {}
+        for i in range(0, len(keys), 400):
+            part = keys[i:i + 400]
+            q = " OR ".join("(peer_id=? AND msg_id=?)" for _ in part)
+            for r in self._all(f"SELECT peer_id, msg_id, keep FROM topic_cache WHERE fp=? AND ({q})",
+                               (fp, *[x for k in part for x in k])):
+                out[(r["peer_id"], r["msg_id"])] = bool(r["keep"])
+        return out
+
+    def save_topic_cache(self, fp: str, decisions: dict[tuple[int, int], bool]) -> None:
+        with self.lock:
+            self.conn.executemany("INSERT OR REPLACE INTO topic_cache(peer_id,msg_id,fp,keep) VALUES(?,?,?,?)",
+                                  [(p, m, fp, int(k)) for (p, m), k in decisions.items()])
+            self.conn.commit()
+
+    def set_transcript(self, peer_id: int, msg_id: int, text: str) -> None:
+        self._exec("UPDATE messages SET text=?, transcribed=1 WHERE peer_id=? AND msg_id=?", (text, peer_id, msg_id))
 
     def has_messages(self, peer_id: int) -> bool:
         return self._one("SELECT 1 AS x FROM messages WHERE peer_id=? LIMIT 1", (peer_id,)) is not None
@@ -271,9 +338,12 @@ class DB:
             (*peer_ids, since_ts, until_ts))
 
     def cleanup(self, older_than_ts: int) -> int:
+        self._exec("DELETE FROM topic_cache WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE "
+                   "m.peer_id=topic_cache.peer_id AND m.msg_id=topic_cache.msg_id AND m.ts>=?)", (older_than_ts,))
         return self._exec("DELETE FROM messages WHERE ts<?", (older_than_ts,)).rowcount
 
     def clear_messages(self) -> int:
+        self._exec("DELETE FROM topic_cache")
         return self._exec("DELETE FROM messages").rowcount
 
     def message_info(self) -> dict:

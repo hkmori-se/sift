@@ -16,6 +16,7 @@ try:
     from telethon import TelegramClient, events, utils
     from telethon.errors import (FloodWaitError, PhoneCodeExpiredError, PhoneCodeInvalidError,
                                  PhoneNumberInvalidError, SessionPasswordNeededError)
+    from telethon.tl import functions
     from telethon.tl.types import Channel
 except ImportError:  # lets tests and the panel run without telethon
     TelegramClient = None
@@ -28,6 +29,10 @@ def _system_name() -> str:
     if name == "Windows" and platform.release():
         name += " " + platform.release()
     return name
+
+
+class NeedPremium(Exception):
+    """Telegram's own transcription needs Premium (or the weekly free tries are used up)."""
 
 
 class TelegramError(Exception):
@@ -65,7 +70,8 @@ class Telegram:
         me = None
         if self.me:
             me = {"name": " ".join(x for x in (self.me.first_name, self.me.last_name) if x),
-                  "username": self.me.username, "phone": self.me.phone, "id": self.me.id}
+                  "username": self.me.username, "phone": self.me.phone, "id": self.me.id,
+                  "premium": bool(getattr(self.me, "premium", False))}
         if me:
             me["avatar"] = self.avatar_path.exists()
         return {"state": self.state, "error": self.error, "me": me,
@@ -248,9 +254,17 @@ class Telegram:
                 if m.date < since:
                     break
                 text = (m.message or "").strip()
-                if not text:
+                kind = "voice" if getattr(m, "voice", None) else "round" if getattr(m, "video_note", None) else "text"
+                if not text and kind == "text":
                     continue
+                duration = 0
+                if kind != "text":
+                    try:
+                        duration = int(m.file.duration or 0)
+                    except (AttributeError, TypeError, ValueError):
+                        duration = 0
                 out.append({
+                    "kind": kind, "duration": duration,
                     "peer_id": peer_id, "msg_id": m.id, "author": self._author(m),
                     "text": text, "ts": int(m.date.timestamp()), "views": m.views or 0,
                     "reactions": sum(r.count for r in m.reactions.results) if m.reactions else 0,
@@ -264,6 +278,38 @@ class Telegram:
         if out and self.settings["collect"].get("mark_as_read"):
             await self.client.send_read_acknowledge(entity)
         return out
+
+    # ------------------------------------------------------------- voice messages and video notes
+    async def transcribe(self, peer_id: int, msg_id: int) -> str:
+        """Telegram's own speech-to-text (unlimited with Telegram Premium). Raises TelegramError
+        NeedPremium when the account can't (no Premium and the weekly free tries are used up)."""
+        self._need_ready()
+        entity = await self.client.get_input_entity(peer_id)
+        for _ in range(20):  # the text may arrive in parts ("pending"); asking again returns the rest
+            try:
+                res = await self.client(functions.messages.TranscribeAudioRequest(peer=entity, msg_id=msg_id))
+            except Exception as e:
+                name = type(e).__name__
+                if "Premium" in name or "PREMIUM" in str(e) or "TRIAL" in str(e).upper():
+                    raise NeedPremium() from None
+                raise TelegramError("Transcription failed: {e}", e=str(e)) from None
+            if getattr(res, "trial_remains_num", None) == 0 and not res.text:
+                raise NeedPremium()
+            if not getattr(res, "pending", False):
+                return (res.text or "").strip()
+            await asyncio.sleep(1.5)
+        return (res.text or "").strip()
+
+    async def download_audio(self, peer_id: int, msg_id: int, limit: int = 25 * 1024 * 1024) -> tuple[bytes, str]:
+        """The sound of a voice message (ogg) or video note (mp4) for a speech service."""
+        self._need_ready()
+        m = await self.client.get_messages(peer_id, ids=msg_id)
+        if m is None or not (getattr(m, "voice", None) or getattr(m, "video_note", None)):
+            raise TelegramError("Not found: {e}", e=str(msg_id))
+        if (getattr(m.file, "size", 0) or 0) > limit:
+            raise TelegramError("The recording is too large")
+        data = await self.client.download_media(m, file=bytes)
+        return data, ("voice.ogg" if getattr(m, "voice", None) else "round.mp4")
 
     @staticmethod
     def _link(entity, msg_id: int) -> str:

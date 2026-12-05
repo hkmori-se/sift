@@ -19,7 +19,9 @@ from ..db import DIGEST_DEFAULTS
 from ..i18n import LANGUAGES
 from ..schedule import (MAX_INTERVAL, MIN_INTERVAL, next_run, parse_hhmm, slots_on, upcoming,
                         valid_tz, zone)
-from ..settings import LOCAL_PROVIDERS, PROVIDERS, clean_patch
+from ..speech import plan as speech_plan, service_ready
+from ..topics import CATALOG as TOPICS, clean_filter
+from ..settings import LOCAL_PROVIDERS, PROVIDERS, SPEECH_MODES, SPEECH_PROVIDERS, clean_patch
 from ..updater import clean_repo
 
 log = logging.getLogger("sift.web")
@@ -394,6 +396,8 @@ class WebServer:
                 "engine": app.engine.status, "settings": app.settings.public(),
                 "providers": PROVIDERS, "languages": LANGUAGES, "panel_url": app.panel_url(),
                 "network_blocked": app.network_blocked, "update": app.updater.info(),
+                "speech": self._speech_status(), "speech_providers": SPEECH_PROVIDERS,
+                "topics": [{"id": k, "label": v["label"]} for k, v in TOPICS.items()],
                 "server_time": datetime.now(timezone.utc).isoformat(),
             }
 
@@ -465,6 +469,18 @@ class WebServer:
         async def chats(req):
             return app.db.chats()
 
+        @r("PUT", r"/api/chats/(-?\d+)/options")
+        async def chat_options(req, peer):
+            """A chat's topic filter and whether its voice messages are transcribed."""
+            b = req.json()
+            flt = clean_filter(b["filter"]) if "filter" in b else None
+            voice = b.get("voice")
+            if voice is not None and not isinstance(voice, bool):
+                raise HTTPError(400, "Invalid value")
+            if not app.db.set_chat_options(int(peer), flt, voice):
+                raise HTTPError(404, "Not found")
+            return app.db.chat_options([int(peer)])[int(peer)]
+
         @r("POST", "/api/chats/refresh")
         async def chats_refresh(req):
             need_tg()
@@ -526,7 +542,7 @@ class WebServer:
             digest_or_404(did)
             need_tg()
             res = await app.engine.run_digest(int(did), trigger="preview", send=False)
-            return {k: res[k] for k in ("html", "meta", "used_llm", "llm_error", "empty")}
+            return {k: res.get(k) for k in ("html", "meta", "used_llm", "llm_error", "empty", "voice", "filtered")}
 
         @r("POST", r"/api/digests/(\d+)/send")
         async def send(req, did):
@@ -613,7 +629,7 @@ class WebServer:
             for sec, flags in raw_clear.items():
                 if sec in patch and flags:
                     patch[sec].update({k: bool(v) for k, v in flags.items()})
-            for sec, key in (("llm", "api_key"), ("telegram", "api_hash"), ("web", "password")):
+            for sec, key in (("llm", "api_key"), ("speech", "api_key"), ("telegram", "api_hash"), ("web", "password")):
                 # empty field = keep; the panel sends clear_<key> to remove
                 if sec in patch:
                     clear = patch[sec].pop(f"clear_{key}", False)
@@ -652,6 +668,14 @@ class WebServer:
             if moved and not llm_patch.get("api_key"):
                 # a saved key never follows the AI to a new service or address
                 llm_patch["api_key"] = ""
+            sp = patch.get("speech", {})
+            if ("mode" in sp and sp["mode"] not in SPEECH_MODES) or \
+                    ("provider" in sp and sp["provider"] not in SPEECH_PROVIDERS):
+                raise HTTPError(400, "Invalid value")
+            saved_sp = app.settings["speech"]
+            if any(k in sp and (sp[k] or "") != (saved_sp.get(k) or "") for k in ("provider", "base_url")) \
+                    and not sp.get("api_key"):
+                sp["api_key"] = ""  # the same rule for the speech service key
             web = patch.get("web", {})
             if "host" in web and not re.fullmatch(r"[A-Za-z0-9.:-]{1,253}", web["host"]):
                 raise HTTPError(400, "Invalid value")
@@ -797,6 +821,12 @@ class WebServer:
             return {"ok": True}
 
     # ================================================================ input validation
+    def _speech_status(self) -> dict:
+        cfg = self.app.settings["speech"]
+        me = (self.app.tg.info() or {}).get("me") or {}
+        premium = bool(me.get("premium"))
+        return {"premium": premium, "service_ready": service_ready(cfg), "way": speech_plan(cfg, premium)}
+
     @staticmethod
     def _sources(raw) -> list[dict]:
         if not isinstance(raw, list) or len(raw) > 5000:

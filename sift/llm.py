@@ -53,7 +53,8 @@ def build_prompt(candidates: list[dict], d: dict, ui_lang: str = "en") -> str:
         text = re.sub(r"\s+", " ", m["text"])[:900]
         stats = f"views {m.get('views') or 0}, reactions {m.get('reactions') or 0}, replies {m.get('replies') or 0}"
         author = f", {m['author']}" if m.get("author") else ""
-        lines.append(f"[{i}] ({m['source_title']}{author}; {stats}) {text}")
+        spoken = {"voice": "; transcribed voice message", "round": "; transcribed video message"}.get(m.get("kind"), "")
+        lines.append(f"[{i}] ({m['source_title']}{author}; {stats}{spoken}) {text}")
     kw = f"\n8. Topics that matter most: {', '.join(d['keywords'])}." if d.get("keywords") else ""
     custom = f"\nExtra wishes from the user: {d['custom_prompt']}" if d.get("custom_prompt") else ""
     language = d.get("language") or AI_LANGUAGE.get(ui_lang, "English")

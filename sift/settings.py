@@ -24,6 +24,16 @@ DEFAULTS = {
         "temperature": 0.3,
         "max_candidates": 60,
     },
+    "speech": {                # voice messages and video notes → text
+        "mode": "auto",       # auto: Telegram Premium if you have it, otherwise the service below
+                              # telegram: only Telegram Premium | service: only the service | off
+        "provider": "openai", # openai | custom (any OpenAI-compatible /audio/transcriptions)
+        "api_key": "",
+        "model": "",
+        "base_url": "",
+        "max_minutes": 5,     # longer recordings are skipped
+        "max_per_digest": 20, # at most this many new transcriptions while building one digest
+    },
     "collect": {
         "poll_minutes": 10,
         "retention_days": 14,
@@ -59,6 +69,12 @@ DEFAULTS = {
     },
 }
 
+SPEECH_MODES = ("auto", "telegram", "service", "off")
+SPEECH_PROVIDERS = {
+    "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-transcribe", "needs_key": True},
+    "custom": {"label": "Other OpenAI-compatible service", "base_url": "", "model": "whisper-1", "needs_key": False},
+}
+
 PROVIDERS = {
     "none": {"label": "No AI (pick by popularity)", "base_url": "", "model": "", "needs_key": False},
     "anthropic": {"label": "Anthropic Claude", "base_url": "https://api.anthropic.com",
@@ -78,7 +94,8 @@ LOCAL_PROVIDERS = ("none", "ollama")
 # numbers are kept inside these limits (min, max); anything else is clamped or refused
 RANGES = {
     ("llm", "temperature"): (0.0, 2.0), ("llm", "max_candidates"): (5, 500),
-    ("collect", "poll_minutes"): (1, 720), ("collect", "retention_days"): (1, 3650),
+    ("collect", "poll_minutes"): (1, 720),
+    ("speech", "max_minutes"): (1, 30), ("speech", "max_per_digest"): (0, 200), ("collect", "retention_days"): (1, 3650),
     ("collect", "max_per_chat"): (10, 20000), ("general", "grace_minutes"): (0, 1440),
     ("appearance", "bg_dim"): (0.0, 0.95), ("appearance", "bg_blur"): (0, 40),
     ("appearance", "glass"): (0.3, 1.0), ("appearance", "background_version"): (0, 10 ** 12),
@@ -150,6 +167,10 @@ def sanitize(data: dict) -> dict:
                 out[sec][key] = copy.deepcopy(default)
     if out["llm"].get("provider") not in PROVIDERS:
         out["llm"]["provider"] = DEFAULTS["llm"]["provider"]
+    if out["speech"].get("mode") not in SPEECH_MODES:
+        out["speech"]["mode"] = "auto"
+    if out["speech"].get("provider") not in SPEECH_PROVIDERS:
+        out["speech"]["provider"] = "openai"
     return out
 
 
@@ -209,6 +230,7 @@ class Settings:
         """Without secrets — safe to send to the browser."""
         d = copy.deepcopy(self.data)
         d["llm"]["api_key_set"] = bool(d["llm"].pop("api_key"))
+        d["speech"]["api_key_set"] = bool(d["speech"].pop("api_key"))
         d["telegram"]["api_hash_set"] = bool(d["telegram"].pop("api_hash"))
         d["web"]["password_set"] = bool(d["web"].pop("password"))
         return d

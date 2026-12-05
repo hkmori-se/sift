@@ -54,6 +54,10 @@
 <dt>Ollama</dt><dd>Runs a model on your own computer. Free and fully private, but needs a fairly powerful machine.</dd>
 <dt>No AI</dt><dd>Free and private: the most popular messages, first sentence as the title.</dd>
 </dl>` },
+      { id: "filters", title: "Topic filters and voice messages", html: `
+<p><b>Topic filters</b> are set per chat: Chats → Set up, or the Filters button on a digest's Sources tab. Choose “Only these topics” (for example only cars) or “Everything except” (for example everything but ads), then pick topics from the list or type your own.</p>
+<p><b>With AI</b> the decision is made by meaning: the AI understands what a message is about even when the topic is never named. Each message is checked once. <b>Without AI</b> Sift only looks for words and cannot judge meaning: posts that never name the topic are missed, and passing mentions count.</p>
+<p><b>Voice messages and video notes</b> can be turned into text, chat by chat. With <b>Telegram Premium</b> Telegram does it itself, free and without limits. Without Premium Telegram gives only about two free transcriptions a week, so Sift sends recordings to the speech service from Settings (for example OpenAI), paid per minute. With neither, recordings are skipped.</p>` },
       { id: "commands", title: "Commands in Telegram", html: `
 <p>Write these in your Saved Messages (or to the collector account if it runs on a separate number):</p>
 <ul><li><code>/list</code> — your digests and when the next one comes</li><li><code>/now 1</code> — send digest #1 right now</li>
