@@ -9,16 +9,45 @@ from .i18n import period_phrase, tr
 E = html.escape
 
 
+def _cut(text: str, limit: int) -> str:
+    """Shortens text at a word boundary, never in the middle of a word."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit + 1]
+    space = cut.rfind(" ")
+    if space > limit * 0.6:
+        cut = cut[:space]
+    return cut[:limit].rstrip(" ,;:—-") + "…"
+
+
+def _split_title(text: str, max_title: int) -> tuple[str, str]:
+    """Title and the rest of the text. Nothing is thrown away: what does not fit
+    in the title goes on in the rest."""
+    first = re.split(r"(?<=[.!?…])\s", text, maxsplit=1)[0]
+    if len(first) <= max_title:
+        return first, text[len(first):].strip()
+    # "Name — description", "Topic: details" — the name becomes the title
+    m = re.search(r"\s[—–-]\s|:\s", text[:max_title])
+    if m and m.start() >= 3:
+        return text[:m.start()].strip(), text[m.end():].strip()
+    head = text[:max_title + 1]
+    space = head.rfind(" ")
+    head = head[:space] if space > max_title * 0.6 else head[:max_title]
+    head = head.rstrip(" ,;:—-")
+    return head + "…", "…" + text[len(head):].strip()
+
+
 def simple_digest(candidates: list[dict], d: dict, lang: str = "en") -> dict:
-    """Without AI: the most noticeable messages, first sentence becomes the title."""
+    """Without AI: the most noticeable messages, the first sentence becomes the title."""
     groups: "OrderedDict[str, list]" = OrderedDict()
-    limit = {"brief": 0, "normal": 220, "detailed": 500}.get(d.get("detail"), 220)
+    limit = {"brief": 0, "normal": 260, "detailed": 600}.get(d.get("detail"), 260)
     for i, m in enumerate(candidates[: d["top_n"]], 1):
         text = re.sub(r"\s+", " ", m["text"]).strip()
-        first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-        title = first if len(first) <= 90 else first[:87].rstrip() + "…"
-        rest = text[len(first):].strip()
-        summary = "" if limit == 0 else ((rest[:limit].rstrip() + "…") if len(rest) > limit else rest)
+        if limit == 0:  # brief: only a title, so let it be longer
+            title, summary = _cut(re.split(r"(?<=[.!?…])\s", text, maxsplit=1)[0], 200), ""
+        else:
+            title, rest = _split_title(text, 110)
+            summary = _cut(rest, limit)
         name = m["source_title"] if d.get("grouping") == "sources" else ""
         groups.setdefault(name, []).append({"title": title, "summary": summary, "ids": [i]})
     if d.get("grouping") == "topics" and "" in groups:

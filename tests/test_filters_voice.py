@@ -160,3 +160,18 @@ def test_clean_filter():
     assert topics.clean_filter({"mode": "evil", "topics": ["cars"]}) == {"mode": "", "topics": ["cars"]}
     f = topics.clean_filter({"mode": "except", "topics": ["x" * 500, 5, "cars", "cars"]})
     assert f["mode"] == "except" and f["topics"] == ["x" * 80, "cars"]
+
+
+def test_titles_without_ai_are_not_cut_mid_text():
+    from sift.render import simple_digest
+    long = ("Ui-ux-pro-max-skill — навык искусственного интеллекта, который обеспечивает интеллектуальную "
+            "поддержку при проектировании интерфейсов для разных платформ и устройств. GitHub")
+    plain = "слово " * 40
+    r = simple_digest([{"text": long, "source_title": "x"}, {"text": plain, "source_title": "x"}],
+                      {"top_n": 5, "detail": "normal"})
+    a, b = r["groups"][0]["items"]
+    assert a["title"] == "Ui-ux-pro-max-skill" and a["summary"].startswith("навык") and "…" not in a["summary"]
+    # a long sentence without a separator: cut between words, and the rest continues below
+    assert b["title"].endswith("слово…") and b["summary"].startswith("…слово")
+    short = simple_digest([{"text": long, "source_title": "x"}], {"top_n": 5, "detail": "brief"})
+    assert short["groups"][0]["items"][0]["title"].endswith("устройств.")
