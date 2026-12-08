@@ -175,3 +175,33 @@ def test_titles_without_ai_are_not_cut_mid_text():
     assert b["title"].endswith("слово…") and b["summary"].startswith("…слово")
     short = simple_digest([{"text": long, "source_title": "x"}], {"top_n": 5, "detail": "brief"})
     assert short["groups"][0]["items"][0]["title"].endswith("устройств.")
+
+
+def test_total_count_adds_one_line_items(tmp_path, monkeypatch):
+    s, db, tg, eng = make(tmp_path)
+    did = db.create_digest({"name": "All", "min_length": 10, "top_n": 3, "total_n": 9})
+    db.set_sources(did, [{"peer_id": c[0], "weight": 1} for c in CHATS])
+    res = asyncio.run(eng.build(db.digest(did), manual=True))
+    html = res["html"]
+    quote = html[html.index("<blockquote>"):html.index("</blockquote>")]
+    assert quote.count("\n") + 1 == 6 and "(6)" in html  # 9 - 3 one-line items
+
+    # with AI: the messages the AI used do not come again in the one-line list
+    s.update({"llm": {"provider": "custom", "base_url": "http://127.0.0.1:1/v1", "model": "m"}})
+    seen = {}
+
+    async def fake(cfg, prompt, max_tokens=4000):
+        seen["max_tokens"] = max_tokens
+        return json.dumps({"overview": "", "groups": [{"name": "", "items": [{"title": "T", "summary": "S", "ids": [1, 2]}]}]})
+    monkeypatch.setattr(engine_mod.llm, "complete", fake)
+    res = asyncio.run(eng.build(db.digest(did), manual=True))
+    assert res["used_llm"] and "(6)" in res["html"]
+
+
+def test_split_keeps_quotes_closed():
+    from sift.render import split_message
+    text = "<b>head</b>\n<blockquote>" + "\n".join("· line number %d with some words" % i for i in range(400)) + "</blockquote>"
+    parts = split_message(text)
+    assert len(parts) > 2
+    for p in parts:
+        assert len(p) <= 4096 and p.count("<blockquote>") == p.count("</blockquote>")

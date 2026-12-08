@@ -96,6 +96,22 @@ def render(data: dict, candidates: list[dict], d: dict, meta: dict) -> str:
                 line += " (" + ", ".join(refs) + ")"
             out.append(line)
         out.append("")
+    more = data.get("more") or []
+    if more:
+        out.append(f"<b>{'📋 ' if emo else ''}{E(tr(lang, 'more', n=len(more)))}</b>")
+        lines = []
+        for m in more:
+            text = re.sub(r"\s+", " ", m.get("text") or "").strip()
+            line = E(_cut(re.split(r"(?<=[.!?…])\s", text, maxsplit=1)[0], 120))
+            label = E((m.get("source_title") or "")[:28])
+            if d.get("show_links", True) and m.get("link"):
+                line += f' (<a href="{E(m["link"])}">{label}</a>)'
+            elif label and d.get("grouping") != "sources":
+                line += f" ({label})"
+            lines.append(f"{'·' if emo else '—'} {line}")
+        lines[0] = "<blockquote>" + lines[0]
+        lines[-1] += "</blockquote>"
+        out += lines + [""]
     if d.get("footer"):
         out.append(f"<i>{E(d['footer'])}</i>")
     return "\n".join(out).strip()
@@ -122,9 +138,11 @@ def split_message(text: str, limit: int = 4000) -> list[str]:
         while len(line) > limit:
             parts.append(line[:limit])
             line = line[limit:]
-        if len(cur) + len(line) + 1 > limit and cur:
-            parts.append(cur.rstrip())
-            cur = ""
+        if len(cur) + len(line) + 20 > limit and cur:
+            # a quote that goes on into the next message is closed here and opened there again
+            inside = cur.count("<blockquote>") > cur.count("</blockquote>")
+            parts.append(cur.rstrip() + ("</blockquote>" if inside else ""))
+            cur = "<blockquote>" if inside else ""
         cur += line + "\n"
     if cur.strip():
         parts.append(cur.rstrip())

@@ -53,6 +53,9 @@ DEFAULTS = {
         "bg_dim": 0.45,             # 0…0.9 — darkens/lightens the picture for readability
         "bg_blur": 0,               # px
         "glass": 0.85,              # opacity of panels over the picture
+        "font": "default",          # one of FONTS, or "custom"
+        "font_custom": "",          # name of a font installed on this computer
+        "font_size": 15,            # px, main text; everything else scales with it
     },
     "ui": {
         "security_notice_seen": False,
@@ -98,9 +101,10 @@ RANGES = {
     ("speech", "max_minutes"): (1, 30), ("speech", "max_per_digest"): (0, 200), ("collect", "retention_days"): (1, 3650),
     ("collect", "max_per_chat"): (10, 20000), ("general", "grace_minutes"): (0, 1440),
     ("appearance", "bg_dim"): (0.0, 0.95), ("appearance", "bg_blur"): (0, 40),
-    ("appearance", "glass"): (0.3, 1.0), ("appearance", "background_version"): (0, 10 ** 12),
+    ("appearance", "glass"): (0.3, 1.0), ("appearance", "font_size"): (12, 20), ("appearance", "background_version"): (0, 10 ** 12),
 }
 MAX_TEXT = 4096
+FONTS = ("default", "system", "serif", "readable", "rounded", "mono", "custom")
 
 
 def clean_patch(patch) -> dict:
@@ -144,6 +148,10 @@ def clean_patch(patch) -> dict:
                     raise ValueError(key)
                 val = str(val).strip() if key not in ("password", "api_key", "api_hash") else str(val)
             if (sec, key) == ("appearance", "accent") and val and not re.fullmatch(r"#[0-9a-fA-F]{6}", val):
+                raise ValueError(key)
+            if (sec, key) == ("appearance", "font") and val not in FONTS:
+                raise ValueError(key)
+            if (sec, key) == ("appearance", "font_custom") and not re.fullmatch(r"[\w .\-]{0,48}", val):
                 raise ValueError(key)
             clean[key] = val
         out[sec] = clean

@@ -890,7 +890,9 @@ class WebServer:
         if "period_hours" in cfg:
             cfg["period_hours"] = max(1, min(24 * 62, int(cfg["period_hours"])))
         if "top_n" in cfg:
-            cfg["top_n"] = max(1, min(50, int(cfg["top_n"])))
+            cfg["top_n"] = max(1, min(100, int(cfg["top_n"])))
+        if "total_n" in cfg:
+            cfg["total_n"] = max(0, min(800, int(cfg["total_n"])))
         if "min_length" in cfg:
             cfg["min_length"] = max(0, min(1000, int(cfg["min_length"])))
         for key in ("keywords", "blacklist"):

@@ -69,7 +69,8 @@ DIGEST_DEFAULTS = {
     "silent": False,
     "pin": False,
     # --- content
-    "top_n": 10,
+    "top_n": 10,                    # items with a summary
+    "total_n": 0,                   # all items; those after top_n come as one line each (0 = only top_n)
     "min_length": 30,
     "keywords": [],
     "blacklist": [],

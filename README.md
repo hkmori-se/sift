@@ -15,7 +15,7 @@
 <p align="center">
   <img alt="Runs on your computer" src="https://img.shields.io/badge/runs%20on-your%20computer-1c2430">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-1c2430">
-  <img alt="17 languages" src="https://img.shields.io/badge/languages-17-c98a12">
+  <img alt="27 languages" src="https://img.shields.io/badge/languages-27-c98a12">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1c2430">
 </p>
 
@@ -40,12 +40,14 @@ Bots can't get into private channels and need an admin to add them. Sift signs i
 - **Several digests**, each with its own chats, schedule and style — quick news every few hours, a calm weekly review of work chats.
 - **Any rhythm**: every 30 min, 3 h, day, week or two weeks, or exact times like 08:30 and 21:00 on weekdays. Quiet hours, one-off dates, and nothing is lost or repeated between digests.
 - **Smart selection**: popularity relative to each chat (a small chat isn't drowned out by a huge channel), chat priorities, keywords, exclusions, ad and duplicate filtering.
+- **As long as you like**: for example 700 messages, of which the first 100 get a summary and the rest come one line each.
+- **Your font and text size** in the panel: a few ready-made fonts or any font installed on your computer.
 - **Topic filters per chat**: “only cars” or “everything except ads” — pick from a list of topics or write your own. With AI they work by meaning, without AI by words.
 - **Voice messages and video notes as text**, chat by chat: free with Telegram Premium, otherwise through a speech service such as OpenAI.
 - **Any AI, or none**: Anthropic Claude, OpenAI, OpenRouter, Ollama (free, runs locally) or any OpenAI-compatible API. Without AI you still get the most popular messages.
 - **Your style**: brief or detailed, by topic or by chat, neutral or friendly tone, any output language, your own instructions.
 - **Delivered where you want**: Saved Messages, another chat or channel — or **only in the Sift panel**, so Telegram stays clean.
-- **17 interface languages**: English, Русский, Українська, Deutsch, Polski, Français, Español, Italiano, Português, Nederlands, Türkçe, Čeština, Bahasa Indonesia, 日本語, 简体中文, 한국어, हिन्दी.
+- **27 interface languages**: English, Русский, Українська, Deutsch, Polski, Français, Español, Italiano, Português, Nederlands, Türkçe, Čeština, Bahasa Indonesia, 日本語, 简体中文, 한국어, हिन्दी, Svenska, Dansk, Norsk, Suomi, Română, Magyar, Ελληνικά, Български, Slovenčina, Hrvatski.
 - **Made to feel like yours**: light or dark theme, accent colour, your own background picture, your Telegram avatar in the corner.
 - **Updates in one click** from the panel, and a built-in guide.
 

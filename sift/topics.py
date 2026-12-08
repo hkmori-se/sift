@@ -74,6 +74,50 @@ CATALOG: dict[str, dict] = {
         "descuento", "sorteo", "zniżk", "sconto", "desconto", "indirim", "çekiliş"]},
 }
 
+
+# More word stems for Swedish, Danish, Norwegian, Finnish, Romanian, Hungarian, Greek, Bulgarian,
+# Slovak and Croatian (added in 1.3). Kept apart so the lists above stay readable.
+MORE_WORDS: dict[str, list[str]] = {
+    "cars": ["bilar", "bilen", "personbil", "elbil", "biler", "bilen", "autot", "auton", "henkilöauto", "mașin",
+             "autoturism", "autó", "személyautó", "αυτοκίνητ", "кола ", "коли ", "автомобил", "osobné auto",
+             "automobil", "auta ", "autom"],
+    "moto": ["motorcykel", "motorcykl", "motorsykkel", "moottoripyör", "motocicl", "motor ", "motorkerékpár",
+             "μοτοσικλέτ", "мотоциклет", "motork", "motocikl"],
+    "clothes": ["kläder", "skor", "tøj", "sko ", "klær", "vaatte", "kenk", "haine", "îmbrăcăminte", "pantofi",
+                "ruha", "cipő", "ρούχ", "παπούτσ", "дрехи", "обувки", "oblečeni", "obuv", "odjeć", "cipel"],
+    "food": ["mat ", "recept", "restaurang", "mad ", "opskrift", "oppskrift", "ruoka", "resepti", "ravintol",
+             "mâncare", "rețet", "étel", "étterem", "φαγητ", "συνταγ", "εστιατόρ", "храна", "рецепт", "ресторант",
+             "jedlo", "hrana", "restoran"],
+    "electronics": ["mobil", "dator", "computer", "puhelin", "tietokone", "telefon", "laptop", "számítógép",
+                    "κινητ", "υπολογιστ", "телефон", "лаптоп", "počítač", "računal", "mobitel"],
+    "realty": ["bostad", "lägenhet", "bolig", "lejlighed", "leilighet", "asunto", "kiinteistö", "imobil",
+               "apartament", "lakás", "ingatlan", "ακίνητ", "διαμέρισμ", "имот", "апартамент", "byt ", "nehnuteľn",
+               "nekretnin"],
+    "jobs": ["jobb", "lediga tjänst", "stilling", "ledig stilling", "työpaik", "rekry", "loc de muncă", "angajăm",
+             "állás", "munkahely", "θέση εργασίας", "εργασία", "работа", "свободна позиция", "pracovná ponuka",
+             "posao", "zapošljav"],
+    "crypto": ["krypto", "kryptovalut", "kryptovaluutt", "criptomonede", "kriptovaluta", "κρυπτονόμισμ",
+               "криптовалут", "kryptomen", "kriptovalut"],
+    "finance": ["börs", "aktie", "ränta", "valuta", "pörssi", "osake", "korko", "bursa", "acțiun", "dobând",
+                "tőzsde", "részvény", "kamat", "χρηματιστήρι", "μετοχ", "επιτόκι", "борса", "акции", "лихв", "burza",
+                "akcie", "úrok", "dionic", "kamat"],
+    "sport": ["fotboll", "ishockey", "fodbold", "jalkapallo", "jääkiekko", "fotbal", "meci", "labdarúgás",
+              "mérkőzés", "ποδόσφαιρ", "αγώνα", "футбол", "мачът", "мача ", "futbal", "zápas", "nogomet", "utakmic"],
+    "politics": ["regering", "riksdag", "val ", "folketing", "storting", "hallitus", "eduskun", "vaalit", "guvern",
+                 "parlament", "alegeri", "kormány", "választás", "κυβέρνησ", "βουλή", "εκλογ", "правителств",
+                 "избори", "vláda", "voľby", "vlada", "izbori"],
+    "games": ["spel ", "datorspel", "spil ", "pelit", "videopel", "jocuri", "játék", "παιχνίδ", "игри", "hry ",
+              "igre", "videoigr"],
+    "travel": ["resa", "resor", "semester", "rejse", "ferie", "reise", "matka", "loma", "lentolip", "călători",
+               "vacanț", "utazás", "nyaralás", "ταξίδ", "διακοπ", "пътуван", "почивка", "cestovan", "dovolenk",
+               "putovanj", "odmor"],
+    "ads": ["#reklam", "#annons", "rabattkod", "#mainos", "alennuskoodi", "#reclam", "cod promoțional",
+            "#hirdetés", "promókód", "#διαφήμισ", "κωδικός έκπτωσης", "#реклама", "промокод", "#reklama",
+            "zľavový kód", "#oglas", "promo kod"],
+}
+for _id, _words in MORE_WORDS.items():
+    CATALOG[_id]["words"] = CATALOG[_id]["words"] + [w for w in _words if w not in CATALOG[_id]["words"]]
+
 MAX_TOPICS = 20
 
 

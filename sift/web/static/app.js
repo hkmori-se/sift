@@ -29,7 +29,7 @@ const dayNames = () => [...Array(7)].map((_, i) =>
   new Date(Date.UTC(2024, 0, 1 + i)).toLocaleDateString(loc().code, { weekday: "short", timeZone: "UTC" }).replace(".", ""));
 
 const WEIGHTS = () => [[0.5, t("Low")], [1, t("Normal")], [2, t("High")], [3, t("Top")]];
-const AI_LANGS = ["English", "Русский", "Українська", "Deutsch", "Español", "Français", "Italiano", "Polski", "Português", "Türkçe", "Қазақша", "O‘zbekcha"];
+const AI_LANGS = ["English", "Русский", "Українська", "Deutsch", "Español", "Français", "Italiano", "Polski", "Português", "Türkçe", "Nederlands", "Čeština", "Slovenčina", "Hrvatski", "Svenska", "Dansk", "Norsk", "Suomi", "Română", "Magyar", "Ελληνικά", "Български", "Қазақша", "O‘zbekcha"];
 const TZS = ["UTC", "Europe/London", "Europe/Berlin", "Europe/Paris", "Europe/Madrid", "Europe/Rome", "Europe/Warsaw",
   "Europe/Prague", "Europe/Kyiv", "Europe/Minsk", "Europe/Riga", "Europe/Vilnius", "Europe/Tallinn", "Europe/Istanbul",
   "Europe/Kaliningrad", "Europe/Moscow", "Europe/Samara", "Asia/Yekaterinburg", "Asia/Omsk", "Asia/Novosibirsk",
@@ -210,8 +210,26 @@ function resolvedTheme(theme) {
   return theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
 }
 
+/* fonts installed with the system — nothing is downloaded; each list falls back to the next font */
+const FONT_STACKS = {
+  default: null,
+  system: 'system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Noto Sans", sans-serif',
+  serif: 'Georgia, Charter, "Iowan Old Style", "PT Serif", "Noto Serif", "Times New Roman", serif',
+  readable: 'Verdana, "DejaVu Sans", "Bitstream Vera Sans", Tahoma, Geneva, sans-serif',
+  rounded: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", "Comfortaa", "Arial Rounded MT Bold", system-ui, sans-serif',
+  mono: 'ui-monospace, "Cascadia Code", "JetBrains Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace',
+};
+function fontStack(a) {
+  if (a.font === "custom" && a.font_custom) return `"${a.font_custom.replace(/["\\]/g, "")}", var(--sans-default)`;
+  return FONT_STACKS[a.font] || null;
+}
+
 function applyAppearance(a) {
   const root = document.documentElement;
+  const stack = fontStack(a);
+  root.style.setProperty("--sans", stack || "var(--sans-default)");
+  root.style.setProperty("--serif", stack || "var(--serif-default)");
+  root.style.setProperty("--fs", String((a.font_size || 15) / 15));
   root.dataset.theme = resolvedTheme(a.theme);
   root.style.setProperty("--amber", a.accent || "#c98a12");
   root.style.setProperty("--bg-dim", a.bg_dim);
@@ -220,7 +238,10 @@ function applyAppearance(a) {
   document.body.classList.toggle("has-bg", !!a.background);
   root.style.setProperty("--bg-url", "none");
   if (a.background) mediaURL(`/media/background?v=${a.background_version}`).then((u) => u && root.style.setProperty("--bg-url", `url("${u}")`));
-  try { localStorage.setItem("sift-theme", a.theme); localStorage.setItem("sift-accent", a.accent); } catch { /* ignore */ }
+  try {
+    localStorage.setItem("sift-theme", a.theme); localStorage.setItem("sift-accent", a.accent);
+    localStorage.setItem("sift-font", JSON.stringify({ stack, fs: (a.font_size || 15) / 15 }));
+  } catch { /* ignore */ }
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => S.state && applyAppearance(S.state.settings.appearance));
 
@@ -758,16 +779,18 @@ function bindTagBox(id, arr, onChange, rerender) {
 const aiOn = () => (S.state.settings.llm.provider || "none") !== "none";
 const topicLabel = (id) => { const x = (S.state.topics || []).find((c) => c.id === id); return x ? t(x.label) : id; };
 
-/* short badges for a chat row: "Only: Cars", "🎤" */
-function chatBadges(c) {
+/* the "Filters" button: looks like a dropdown and tells what is set; opens the chat settings */
+function filterPick(c) {
   const f = c.filter || {};
-  const out = [];
-  if (f.mode && (f.topics || []).length) {
-    const names = f.topics.slice(0, 2).map(topicLabel).join(", ") + (f.topics.length > 2 ? " +" + (f.topics.length - 2) : "");
-    out.push(`<span class="badge">${esc(f.mode === "only" ? t("Only: {list}", { list: names }) : t("Without: {list}", { list: names }))}</span>`);
+  const names = (f.topics || []).map(topicLabel);
+  let label = t("No filter");
+  if (f.mode && names.length) {
+    const list = names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
+    label = f.mode === "only" ? t("Only: {list}", { list }) : t("Without: {list}", { list });
   }
-  if (c.voice) out.push(`<span class="badge ok" title="${esc(t("Voice messages and video notes are transcribed"))}">🎤 ${esc(t("voice"))}</span>`);
-  return out.join(" ");
+  const full = f.mode && names.length ? names.join(", ") : "";
+  return `<button type="button" class="pick${f.mode && names.length ? " on" : ""}" data-opt="${c.peer_id}" aria-haspopup="dialog"
+    title="${esc(t("Topics and voice messages") + (full ? ": " + full : ""))}"><span class="pick-t">${esc(label)}</span>${c.voice ? `<span class="pick-v" title="${esc(t("Voice messages and video notes are transcribed"))}">🎤</span>` : ""}</button>`;
 }
 
 /* what transcription will do right now, in plain words */
@@ -872,8 +895,8 @@ function tabSources(el, ed) {
         c.members ? t("{n} members", { n: c.members.toLocaleString(loc().code) }) : ""].filter(Boolean).join(", ");
       return `<div class="chat${on ? " on" : ""}">
         <input type="checkbox" id="${cid}" data-peer="${c.peer_id}" ${on ? "checked" : ""}>
-        <label class="t" for="${cid}">${esc(c.title)}<br><span class="k">${esc(meta)}</span>${chatBadges(c) ? `<br><span class="chatopts" style="margin-top:4px">${chatBadges(c)}</span>` : ""}</label>
-        <span class="chatopts"><button type="button" class="btn ghost small" data-opt="${c.peer_id}" title="${esc(t("Topics and voice messages"))}">${esc(t("Filters"))}</button>
+        <label class="t" for="${cid}">${esc(c.title)}<br><span class="k">${esc(meta)}</span></label>
+        <span class="chatopts">${filterPick(c)}
         ${on ? `<select data-w="${c.peer_id}" aria-label="${esc(t("Priority"))}">${WEIGHTS().map(([v, l]) => `<option value="${v}" ${+w.sources[c.peer_id] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}</span>
       </div>`;
     }).join("") : `<div class="empty">${esc(t("Nothing found."))}</div>`}</div>`;
@@ -1038,8 +1061,13 @@ function tabContent(el, ed) {
   const custom = !known.includes(w.language);
   el.innerHTML = `
     ${llmOn ? "" : `<div class="callout"><b>${esc(t("AI is not connected"))}</b><p>${esc(t("Without it the digest is simply the most popular messages as they are. Summaries, merging duplicates, topics, tone and language need an AI."))}</p><a class="btn small" href="#/settings">${esc(t("Connect"))}</a></div>`}
-    <label class="f"><span>${esc(t("How many main items"))}: <output id="topOut">${w.top_n}</output></span>
-      <input type="range" min="3" max="30" data-k="top_n" data-out="#topOut" value="${w.top_n}" style="max-width:420px"></label>
+    <div class="counts">
+      <label class="f"><span>${esc(t("Messages in the digest"))}</span>
+        <input type="number" min="1" max="800" id="totalN" value="${Math.max(w.total_n || 0, w.top_n)}"></label>
+      <label class="f"><span>${esc(t("Of them with a summary"))}: <output id="topOut">${w.top_n}</output></span>
+        <input type="range" min="1" max="100" id="topN" value="${w.top_n}"></label>
+    </div>
+    <p class="hint" id="countHint"></p>
     <h3>${esc(t("Detail"))}</h3>
     ${seg("detail", [["brief", t("Brief")], ["normal", t("Normal")], ["detailed", t("Detailed")]])}
     <p class="hint">${esc(t("Brief — one sentence per item. Detailed — 3–4 sentences with context."))}</p>
@@ -1073,6 +1101,25 @@ function tabContent(el, ed) {
     ed.markDirty();
   };
   lo.oninput = () => { w.language = lo.value; ed.markDirty(); };
+  const totalIn = $("#totalN", el), topIn = $("#topN", el);
+  const countHint = () => {
+    const total = Math.max(w.total_n || 0, w.top_n), rest = total - w.top_n;
+    $("#countHint", el).textContent = rest > 0
+      ? t("{top} with a summary, then {rest} more one line each: the first sentence and a link. In the panel those lines are grey.", { top: w.top_n, rest })
+      : t("All {top} come with a summary. Make the first number bigger to get more messages as single lines after them.", { top: w.top_n });
+  };
+  totalIn.oninput = () => {
+    const v = Math.max(1, Math.min(800, +totalIn.value || 1));
+    w.total_n = v;
+    if (w.top_n > v) { w.top_n = v; topIn.value = v; $("#topOut", el).textContent = v; }
+    countHint(); ed.markDirty();
+  };
+  topIn.oninput = () => {
+    w.top_n = +topIn.value; $("#topOut", el).textContent = w.top_n;
+    if (w.top_n > (+totalIn.value || 0)) { totalIn.value = w.top_n; w.total_n = w.top_n; }
+    countHint(); ed.markDirty();
+  };
+  countHint();
   bindTagBox("kw", w.keywords, ed.markDirty, ed.renderTab);
   bindTagBox("bl", w.blacklist, ed.markDirty, ed.renderTab);
 }
@@ -1149,9 +1196,9 @@ async function viewChats(view) {
       <td class="num">${c.stored || "—"}</td>
       <td>${c.last_ts ? esc(fmtTs(c.last_ts)) : "—"}</td>
       <td>${c.digests.length ? c.digests.map((id) => `<a class="badge amber" href="#/digest/${id}">${esc(names[id] || id)}</a>`).join(" ") : `<span class="hint">${esc(t("not selected"))}</span>`}</td>
-      <td><span class="chatopts">${chatBadges(c)}<button type="button" class="btn small" data-opt="${c.peer_id}">${esc(t("Set up"))}</button></span></td></tr>`).join("")}</tbody></table>`
+      <td>${filterPick(c)}</td></tr>`).join("")}</tbody></table>`
     : `<div class="list"><div class="empty">${esc(ready ? t("Click “Refresh from Telegram” to load the list.") : t("Sign in to Telegram first."))}</div></div>`}
-    <p class="hint" style="margin-top:12px">${esc(t("“Set up” opens the chat's filters: which topics to keep or leave out, and whether to turn voice messages and video notes into text."))}</p>`;
+    <p class="hint" style="margin-top:12px">${esc(t("The Filters column opens the chat's settings: which topics to keep or leave out, and whether to turn voice messages and video notes into text."))}</p>`;
   $("#q").oninput = (e) => { const q = e.target.value.toLowerCase(); $$("tbody tr", view).forEach((tr) => tr.hidden = !tr.dataset.name.includes(q)); };
   $$("[data-opt]", view).forEach((b) => b.onclick = () => chatOptionsDialog(chats.find((c) => String(c.peer_id) === b.dataset.opt), () => route(true)));
   $("#refresh").onclick = (e) => busy(e.currentTarget, async () => { await api("POST", "/chats/refresh"); route(true); toast(t("Chat list updated")); });
@@ -1201,6 +1248,9 @@ async function viewHistory(view, _, filter = "") {
 }
 
 /* ================================================================ Appearance */
+const FONT_LABELS = () => ({ default: t("Standard"), system: t("System"), serif: t("Classic serif"),
+  readable: t("Wide and easy to read"), rounded: t("Rounded"), mono: t("Monospace") });
+
 async function viewAppearance(view) {
   const a = S.state.settings.appearance;
   const save = debounce((patch) => saveSettings({ appearance: patch }).catch((e) => toast(e.message, true)), 350);
@@ -1220,6 +1270,16 @@ async function viewAppearance(view) {
     <h2>${esc(t("Accent colour"))}</h2>
     <div class="swatches">${ACCENTS.map((c) => `<button type="button" class="swatch" data-acc="${c}" style="background:${c}" aria-pressed="${a.accent.toLowerCase() === c}" aria-label="${c}"></button>`).join("")}
       <label class="row" style="gap:6px"><input type="color" id="accCustom" value="${esc(a.accent)}" aria-label="${esc(t("Your colour"))}"><span class="hint">${esc(t("Your colour"))}</span></label></div>
+    <h2>${esc(t("Font"))}</h2>
+    <div class="font-cards">${Object.keys(FONT_STACKS).map((k) => `<button type="button" class="font-card" data-font="${k}" aria-pressed="${a.font === k}">
+      <span class="aa" style="font-family:${k === "default" ? "var(--serif-default)" : FONT_STACKS[k].replace(/"/g, "&quot;")}">Aa Бб</span>${esc(FONT_LABELS()[k])}</button>`).join("")}
+      <button type="button" class="font-card" data-font="custom" aria-pressed="${a.font === "custom"}"><span class="aa">…</span>${esc(t("Your font"))}</button></div>
+    <div class="grid2 block" style="max-width:820px">
+      <label class="f" ${a.font === "custom" ? "" : "hidden"}><span>${esc(t("Font name"))}</span><input type="text" id="fontName" maxlength="48" value="${esc(a.font_custom)}" placeholder="Inter, Roboto, Calibri…">
+        <span class="hint">${esc(t("Any font installed on this computer. If it is not found, the standard one is used."))}</span></label>
+      <label class="f"><span>${esc(t("Text size"))}: <output id="o4">${a.font_size} px</output></span><input type="range" min="12" max="20" step="1" id="fsize" value="${a.font_size}">
+        <span class="hint">${esc(t("Headings, menus and buttons grow or shrink together with the text."))}</span></label>
+    </div>
     <h2>${esc(t("Background picture"))}</h2>
     ${a.background ? `<div class="bgthumb" data-media-bg="/media/background?v=${a.background_version}"><div class="mini"><b>${esc(t("Evening summary"))}</b><br>${esc(t("How panels look over it"))}</div></div>` : ""}
     <div class="drop narrow" id="drop" tabindex="0" role="button">${esc(a.background ? t("Drop another picture here or click to choose") : t("Drop a picture here or click to choose"))}<br><span class="hint">${esc(t("JPG, PNG, WebP or GIF, up to 15 MB. It stays on this computer."))}</span></div>
@@ -1233,6 +1293,10 @@ async function viewAppearance(view) {
   $$("[data-theme]", view).forEach((b) => b.onclick = () => { set("theme", b.dataset.theme); renderSide(); viewAppearance(view); });
   $$("[data-acc]", view).forEach((b) => b.onclick = () => { set("accent", b.dataset.acc); viewAppearance(view); });
   $("#accCustom").oninput = (e) => set("accent", e.target.value);
+  $$("[data-font]", view).forEach((b) => b.onclick = () => { set("font", b.dataset.font); viewAppearance(view); });
+  const fname = $("#fontName");
+  if (fname) fname.oninput = () => { const v = fname.value.replace(/[^\p{L}\p{N}_ .-]/gu, ""); set("font_custom", v); };
+  $("#fsize").oninput = (e) => { set("font_size", +e.target.value); $("#o4").textContent = `${e.target.value} px`; };
   const file = $("#file"), drop = $("#drop");
   const upload = async (f) => {
     if (!f) return;
@@ -1292,7 +1356,7 @@ async function viewSettings(view) {
     <div class="row"><button class="btn" id="llmTest">${esc(t("Test connection"))}</button><span class="hint" id="llmRes"></span></div>
 
     <h2>${esc(t("Voice messages and video notes"))}</h2>
-    <p class="hint" style="margin-top:-4px">${esc(t("Sift can turn recordings into text so they get into digests. It is switched on per chat: Chats → Set up."))}</p>
+    <p class="hint" style="margin-top:-4px">${esc(t("Sift can turn recordings into text so they get into digests. It is switched on per chat: Chats → Filters."))}</p>
     <div id="spNow"></div>
     <div class="grid2">
       <label class="f"><span>${esc(t("How to transcribe"))}</span><select id="spMode">${[["auto", t("Automatically (recommended)")], ["telegram", t("Only with Telegram Premium")], ["service", t("Always with a speech service")], ["off", t("Do not transcribe")]].map(([v, l]) => `<option value="${v}" ${SP.mode === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>

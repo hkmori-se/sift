@@ -120,11 +120,14 @@ class Engine:
             result["html"] = empty_text(d, meta)
             result["parts"] = [result["html"]]
             return result
-        candidates = [m for _, m in scored[: int(llm_cfg.get("max_candidates", 60))]]
+        top_n = int(d.get("top_n") or 10)
+        n_cand = min(300, max(int(llm_cfg.get("max_candidates", 60)), top_n + top_n // 2))
+        candidates = [m for _, m in scored[:n_cand]]
         data = None
         if llm_cfg.get("provider", "none") != "none":
             try:
-                raw = await llm.complete(llm_cfg, llm.build_prompt(candidates, d, self.lang))
+                raw = await llm.complete(llm_cfg, llm.build_prompt(candidates, d, self.lang),
+                                         max_tokens=min(8000, max(4000, 1000 + 90 * top_n)))
                 data = llm.parse_json(raw)
                 result["used_llm"] = True
             except Exception as e:
@@ -132,6 +135,14 @@ class Engine:
                 result["llm_error"] = str(e)
         if data is None:
             data = simple_digest(candidates, d, self.lang)
+        more = int(d.get("total_n") or 0) - top_n
+        if more > 0 and isinstance(data, dict):
+            used = set()
+            for g in data.get("groups") or []:
+                for it in (g.get("items") or []) if isinstance(g, dict) else []:
+                    used |= {n for n in (it.get("ids") or []) if isinstance(n, int)} if isinstance(it, dict) else set()
+            used_keys = {(candidates[n - 1]["peer_id"], candidates[n - 1]["msg_id"]) for n in used if 1 <= n <= len(candidates)}
+            data["more"] = [m for _, m in scored if (m["peer_id"], m["msg_id"]) not in used_keys][:more]
         try:
             result["html"] = render(data, candidates, d, meta)
         except Exception as e:  # never lose a digest because of an odd AI answer
